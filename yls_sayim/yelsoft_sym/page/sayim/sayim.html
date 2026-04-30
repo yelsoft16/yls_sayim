@@ -1,0 +1,71 @@
+<div class="sayim-container">
+    <div class="sayim-header">
+        <h2 class="sayim-title">Stok Sayım</h2>
+        <div class="sayim-info">
+            <span class="sayim-depo-label">Depo: </span>
+            <span class="sayim-depo-ad" id="depo-ad">-</span>
+            <span class="sayim-fis-no-label"> | Fiş No: </span>
+            <span class="sayim-fis-no" id="fis-no">-</span>
+        </div>
+        <div class="sayim-status-badge" id="status-badge"></div>
+    </div>
+
+    <div class="sayim-section" id="section-depo">
+        <h3>Depo Seçin</h3>
+        <div class="sayim-warehouse-list" id="warehouse-list">
+            <div class="loading-message">Depolar yükleniyor...</div>
+        </div>
+        <button type="button" class="sayim-btn btn-sayim-baslat" id="btn-baslat" disabled>Sayımı Başlat</button>
+    </div>
+
+    <div class="sayim-section" id="section-item" style="display:none;">
+        <h3>Ürün Ekle</h3>
+        <div class="sayim-search-group">
+            <input type="text" class="sayim-input sayim-item-search" id="item-search"
+                placeholder="Ürün adı veya kodu ara..." autocomplete="off">
+            <button type="button" class="sayim-btn btn-barkod-oku" id="btn-barkod">📷 Barkod Oku</button>
+            <button type="button" class="sayim-btn sayim-btn-settings" id="btn-urun-ayar" title="Ürün Ayarları" disabled>⚙️</button>
+        </div>
+        <div class="sayim-item-results" id="item-results"></div>
+
+        <div class="sayim-batch-panel" id="batch-panel" style="display:none;">
+            <div class="sayim-batch-inputs" id="batch-inputs">
+                <input type="text" class="sayim-input sayim-batch-no-input" id="batch-no"
+                    placeholder="Parti Numarası">
+                <input type="date" class="sayim-input sayim-expiry-input" id="expiry-date"
+                    placeholder="Son Kullanma Tarihi">
+            </div>
+        </div>
+
+        <div class="sayim-qty-group">
+            <input type="number" class="sayim-input sayim-qty-input" id="qty"
+                placeholder="Miktar" inputmode="decimal" min="0" step="0.01">
+            <span class="sayim-uom-label" id="uom-label"></span>
+        </div>
+        <div class="sayim-maliyet-group">
+            <input type="number" class="sayim-input sayim-maliyet-input" id="valuation-rate"
+                placeholder="Maliyet (İsteğe bağlı)" inputmode="decimal" min="0" step="0.01">
+        </div>
+        <button type="button" class="sayim-btn btn-satir-ekle" id="btn-satir-ekle">Satır Ekle</button>
+    </div>
+
+    <div class="sayim-section" id="section-satirlar" style="display:none;">
+        <h3>Sayım Kalemleri</h3>
+        <div class="sayim-satir-summary">
+            <span>Toplam Kalem: <strong id="total-kalem">0</strong></span>
+        </div>
+        <div class="sayim-satir-list" id="satir-list"></div>
+        <div class="sayim-actions">
+            <button type="button" class="sayim-btn btn-sayim-onayla" id="btn-onayla">Sayımı Onayla</button>
+        </div>
+    </div>
+
+    <!-- Camera Overlay -->
+    <div id="camera-container" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:black; z-index:9999;">
+        <video id="camera-video" style="width:100%; height:100%; object-fit:cover;"></video>
+        <button id="btn-kamera-kapat" style="position:absolute; top:20px; right:20px; background:white; border:none; padding:10px; border-radius:50%; width:40px; height:40px; font-weight:bold; cursor:pointer;">X</button>
+        <div style="position:absolute; bottom:40px; left:0; width:100%; text-align:center; color:white; pointer-events:none;">
+            <p>Barkodu kameraya yaklaştırın</p>
+        </div>
+    </div>
+</div>

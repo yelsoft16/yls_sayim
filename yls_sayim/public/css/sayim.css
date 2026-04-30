@@ -1,0 +1,608 @@
+/* ========================================
+   YLS Sayim - Mobile-first Styles
+   ======================================== */
+
+/* ---------- Base ---------- */
+.sayim-container {
+	max-width: 600px;
+	margin: 0 auto;
+	padding: 12px;
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+	font-size: 16px;
+}
+
+.sayim-header {
+	background: #f8fafc;
+	border-radius: 8px;
+	padding: 12px 16px;
+	margin-bottom: 16px;
+	border: 1px solid #e2e8f0;
+}
+
+/* ---------- Ürün Ayarları ---------- */
+.sayim-btn-settings {
+	min-width: 48px;
+	min-height: 48px;
+	padding: 0 12px;
+	font-size: 20px;
+	background: #f8f9fa;
+	border: 1px solid #d1d8dd;
+	border-radius: 6px;
+	cursor: pointer;
+	flex-shrink: 0;
+}
+.sayim-btn-settings:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+.sayim-btn-settings:not(:disabled):hover {
+	background: #e8eaed;
+}
+
+/* Dialog Sections */
+.urun-ayar-section {
+	margin-bottom: 16px;
+}
+.urun-ayar-section > label {
+	display: block;
+	font-weight: 600;
+	margin-bottom: 8px;
+	font-size: 14px;
+	color: #333;
+}
+
+/* Dialog Tables */
+.urun-ayar-table {
+	width: 100%;
+	border-collapse: collapse;
+	margin-bottom: 8px;
+}
+.urun-ayar-table th {
+	background: #f1f3f4;
+	padding: 8px 6px;
+	font-size: 12px;
+	text-align: left;
+	border-bottom: 1px solid #d1d8dd;
+}
+.urun-ayar-table td {
+	padding: 6px 4px;
+	border-bottom: 1px solid #eee;
+	vertical-align: middle;
+}
+.urun-ayar-table input {
+	width: 100%;
+	min-height: 48px;
+	padding: 4px 8px;
+	border: 1px solid #d1d8dd;
+	border-radius: 4px;
+	font-size: 14px;
+	box-sizing: border-box;
+}
+
+/* Compact Buttons */
+.sayim-btn-sm {
+	min-height: 36px;
+	padding: 0 12px;
+	font-size: 13px;
+	background: #f8f9fa;
+	border: 1px solid #d1d8dd;
+	border-radius: 4px;
+	cursor: pointer;
+}
+.sayim-btn-sm:hover {
+	background: #e8eaed;
+}
+
+/* Delete Row Button */
+.urun-ayar-del-btn {
+	background: none;
+	border: none;
+	color: #e74c3c;
+	font-size: 18px;
+	cursor: pointer;
+	padding: 4px 8px;
+	min-height: 36px;
+}
+
+/* Large Batch Toggle Checkbox */
+#ayar-has-batch {
+	width: 24px;
+	height: 24px;
+	cursor: pointer;
+	vertical-align: middle;
+}
+
+	/* UOM Autocomplete */
+	.ayar-uom-wrap {
+		position: relative;
+		display: inline-block;
+	}
+	.ayar-uom-search {
+		width: 100%;
+		min-height: 40px;
+		box-sizing: border-box;
+	}
+	.ayar-uom-dropdown {
+		position: absolute;
+		top: 100%;
+		left: 0;
+		z-index: 9999;
+		background: #fff;
+		border: 1px solid #d1d8dd;
+		border-radius: 4px;
+		box-shadow: 0 4px 12px rgba(0,0,0,0.12);
+		min-width: 160px;
+		max-height: 200px;
+		overflow-y: auto;
+	}
+	.ayar-uom-item {
+		padding: 10px 12px;
+		font-size: 15px;
+		cursor: pointer;
+		white-space: nowrap;
+	}
+	.ayar-uom-item:hover,
+	.ayar-uom-item:active {
+		background: #f0f4f8;
+	}
+	.ayar-uom-new {
+		color: #2490ef;
+		border-top: 1px solid #e2e8f0;
+		font-style: italic;
+	}
+
+	/* Barkod Tipi select */
+	.ayar-barcode-type {
+		min-height: 40px;
+		width: 100%;
+		font-size: 14px;
+	}
+
+.sayim-title {
+	margin: 0 0 8px 0;
+	font-size: 20px;
+	color: #1e293b;
+}
+
+.sayim-info {
+	font-size: 14px;
+	color: #64748b;
+	margin-bottom: 6px;
+}
+
+.sayim-status-badge {
+	margin-top: 4px;
+}
+
+/* ---------- Sections ---------- */
+.sayim-section {
+	margin-bottom: 16px;
+}
+
+.sayim-section h3 {
+	font-size: 17px;
+	margin: 0 0 10px 0;
+	color: #334155;
+	font-weight: 600;
+}
+
+/* ---------- Buttons (mobile-friendly) ---------- */
+.sayim-btn {
+	min-height: 48px;
+	font-size: 16px;
+	width: 100%;
+	margin-bottom: 8px;
+	padding: 12px 20px;
+	border: none;
+	border-radius: 8px;
+	cursor: pointer;
+	font-weight: 600;
+	color: white;
+	background: #3b82f6;
+	transition: background 0.2s;
+}
+
+.sayim-btn:hover {
+	background: #2563eb;
+}
+
+.sayim-btn:active {
+	background: #1d4ed8;
+}
+
+.sayim-btn:disabled {
+	background: #94a3b8;
+	cursor: not-allowed;
+	opacity: 0.7;
+}
+
+/* Danger button */
+.btn-sil {
+	background: none;
+	border: none;
+	font-size: 18px;
+	cursor: pointer;
+	padding: 4px 8px;
+	color: #ef4444;
+}
+
+.btn-sil:hover {
+	color: #dc2626;
+}
+
+/* ---------- Inputs (mobile-friendly) ---------- */
+.sayim-input {
+	min-height: 48px;
+	font-size: 16px;
+	padding: 12px;
+	width: 100%;
+	border: 1px solid #cbd5e1;
+	border-radius: 8px;
+	margin-bottom: 8px;
+	box-sizing: border-box;
+	background: white;
+	color: #1e293b;
+}
+
+.sayim-input:focus {
+	outline: none;
+	border-color: #3b82f6;
+	box-shadow: 0 0 0 3px rgba(59,130,246,0.15);
+}
+
+.sayim-input::placeholder {
+	color: #94a3b8;
+}
+
+/* ---------- Warehouse List ---------- */
+.sayim-warehouse-list {
+	margin-bottom: 12px;
+}
+
+.sayim-warehouse-option {
+	display: flex;
+	align-items: center;
+	padding: 12px 14px;
+	margin-bottom: 6px;
+	border: 1px solid #e2e8f0;
+	border-radius: 8px;
+	cursor: pointer;
+	background: white;
+	transition: background 0.15s;
+}
+
+.sayim-warehouse-option:hover {
+	background: #f1f5f9;
+}
+
+.sayim-warehouse-option input[type="radio"] {
+	width: 20px;
+	height: 20px;
+	margin-right: 12px;
+	accent-color: #3b82f6;
+}
+
+.sayim-wh-name {
+	font-size: 16px;
+	font-weight: 500;
+	color: #334155;
+}
+
+/* ---------- Item Search ---------- */
+.sayim-search-group {
+	display: flex;
+	gap: 8px;
+}
+
+.sayim-search-group .sayim-input {
+	flex: 1;
+}
+
+.sayim-search-group .sayim-btn {
+	width: auto;
+	margin-bottom: 8px;
+	white-space: nowrap;
+}
+
+.sayim-item-results {
+	max-height: 250px;
+	overflow-y: auto;
+	border: 1px solid #e2e8f0;
+	border-radius: 8px;
+	margin-bottom: 12px;
+	background: white;
+}
+
+.sayim-item-results-list {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+}
+
+.sayim-item-result {
+	padding: 12px 14px;
+	border-bottom: 1px solid #f1f5f9;
+	cursor: pointer;
+	transition: background 0.15s;
+}
+
+.sayim-item-result:hover {
+	background: #eff6ff;
+}
+
+.sayim-item-result:last-child {
+	border-bottom: none;
+}
+
+.sayim-item-result .item-code {
+	font-weight: 600;
+	color: #1e293b;
+	font-size: 14px;
+}
+
+.sayim-item-result .item-name {
+	color: #64748b;
+	font-size: 14px;
+	margin-left: 6px;
+}
+
+.batch-icon {
+	font-size: 14px;
+	margin-left: 4px;
+}
+
+/* ---------- Batch Panel ---------- */
+.sayim-batch-panel {
+	background: #fffbeb;
+	border: 1px solid #fde68a;
+	border-radius: 8px;
+	padding: 12px;
+	margin-bottom: 12px;
+}
+
+.sayim-toggle-group {
+	display: flex;
+	align-items: center;
+	margin-bottom: 8px;
+}
+
+.sayim-toggle {
+	display: flex;
+	align-items: center;
+	cursor: pointer;
+	font-size: 16px;
+	font-weight: 500;
+}
+
+.sayim-toggle input[type="checkbox"] {
+	width: 44px;
+	height: 24px;
+	appearance: none;
+	background: #cbd5e1;
+	border-radius: 12px;
+	position: relative;
+	cursor: pointer;
+	margin-right: 10px;
+	transition: background 0.2s;
+}
+
+.sayim-toggle input[type="checkbox"]:checked {
+	background: #3b82f6;
+}
+
+.sayim-toggle input[type="checkbox"]::before {
+	content: "";
+	position: absolute;
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	background: white;
+	top: 2px;
+	left: 2px;
+	transition: transform 0.2s;
+}
+
+.sayim-toggle input[type="checkbox"]:checked::before {
+	transform: translateX(20px);
+}
+
+.sayim-batch-inputs {
+	margin-top: 8px;
+}
+
+/* ---------- Qty & Maliyet ---------- */
+.sayim-qty-group {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+}
+
+.sayim-qty-group .sayim-input {
+	flex: 2;
+}
+
+.sayim-uom-label {
+	font-size: 14px;
+	color: #64748b;
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+.sayim-maliyet-group {
+	margin-bottom: 4px;
+}
+
+/* ---------- Row List ---------- */
+.sayim-satir-summary {
+	font-size: 15px;
+	padding: 8px 0;
+	color: #475569;
+	margin-bottom: 8px;
+	border-bottom: 1px solid #e2e8f0;
+}
+
+.sayim-satir-list {
+	margin-bottom: 12px;
+}
+
+.satir-item {
+	border: 1px solid #e2e8f0;
+	border-radius: 8px;
+	padding: 12px;
+	margin-bottom: 8px;
+	background: white;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: 6px;
+}
+
+.satir-item-main {
+	flex: 1;
+	min-width: 0;
+}
+
+.satir-item-code {
+	font-weight: 700;
+	font-size: 15px;
+	color: #1e293b;
+	display: block;
+}
+
+.satir-item-name {
+	font-size: 13px;
+	color: #64748b;
+	display: block;
+	margin-top: 2px;
+}
+
+.satir-item-details {
+	width: 100%;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 4px;
+}
+
+.satir-badge {
+	background: #dbeafe;
+	color: #1e40af;
+	font-size: 12px;
+	padding: 2px 8px;
+	border-radius: 12px;
+}
+
+.satir-qty, .satir-cost, .satir-user {
+	font-size: 13px;
+	color: #475569;
+}
+
+.satir-user {
+	color: #94a3b8;
+}
+
+/* ---------- Status Badges ---------- */
+.badge {
+	padding: 4px 12px;
+	border-radius: 12px;
+	font-size: 13px;
+	font-weight: 600;
+	color: white;
+	display: inline-block;
+}
+
+.badge-taslak, .badge-taslak {
+	background: #f59e0b;
+}
+
+.badge-onaylandi, .badge-onaylandi {
+	background: #10b981;
+}
+
+/* ---------- Messages ---------- */
+.loading-message {
+	text-align: center;
+	padding: 20px;
+	color: #94a3b8;
+	font-size: 14px;
+}
+
+.error-message {
+	text-align: center;
+	padding: 12px;
+	color: #ef4444;
+	background: #fef2f2;
+	border-radius: 8px;
+	font-size: 14px;
+	margin: 8px 0;
+}
+
+.no-results, .no-rows {
+	text-align: center;
+	padding: 16px;
+	color: #94a3b8;
+	font-size: 14px;
+}
+
+/* ---------- Camera ---------- */
+.sayim-kamera-container {
+	margin: 12px 0;
+	border-radius: 8px;
+	overflow: hidden;
+	border: 1px solid #e2e8f0;
+	position: relative;
+}
+
+#camera-video {
+	width: 100%;
+	max-height: 250px;
+	object-fit: cover;
+	display: block;
+}
+
+.btn-kamera-kapat {
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	background: rgba(0,0,0,0.6);
+	color: white;
+	border: none;
+	border-radius: 6px;
+	padding: 6px 12px;
+	font-size: 14px;
+	cursor: pointer;
+}
+
+.sayim-kamera-hata {
+	padding: 16px;
+	color: #ef4444;
+	background: #fef2f2;
+	text-align: center;
+	font-size: 14px;
+}
+
+/* ---------- Actions ---------- */
+.sayim-actions {
+	margin-top: 16px;
+	padding-top: 12px;
+	border-top: 1px solid #e2e8f0;
+}
+
+.btn-sayim-onayla {
+	background: #10b981;
+}
+
+.btn-sayim-onayla:hover {
+	background: #059669;
+}
+
+/* ---------- Print ---------- */
+@media print {
+	.sayim-actions, .sayim-search-group, .btn-barkod-oku,
+	.batch-icon, .btn-sil, .sayim-toggle, .sayim-kamera-container {
+		display: none !important;
+	}
+	.sayim-btn {
+		display: none;
+	}
+}

@@ -1,0 +1,19 @@
+{
+ "doctype": "Page",
+ "page_name": "sayim",
+ "name": "sayim",
+ "module": "Yelsoft SYM",
+ "title": "Stok Sayım",
+ "icon": "search",
+ "content": [
+  {
+   "label": "Star I Sayım"
+  }
+ ],
+ "roles": [
+  {"role": "System Manager"},
+  {"role": "Stock User"},
+  {"role": "Stock Manager"}
+ ],
+ "standard": "Yes"
+}

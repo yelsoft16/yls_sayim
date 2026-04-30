@@ -25,8 +25,8 @@ app_license = "mit"
 # ------------------
 
 # include js, css files in header of desk.html
-# app_include_css = "/assets/yls_sayim/css/yls_sayim.css"
-# app_include_js = "/assets/yls_sayim/js/yls_sayim.js"
+app_include_css = "/assets/yls_sayim/css/sayim.css"
+app_include_js = "/assets/yls_sayim/js/yls_sayim.js"
 
 # include js, css files in header of web template
 # web_include_css = "/assets/yls_sayim/css/yls_sayim.css"
@@ -256,3 +256,8 @@ app_license = "mit"
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
 
+# Fixtures
+# --------
+fixtures = [
+    {"doctype": "Print Format", "filters": [["name", "=", "Say\u0131m Fi\u015fi PDF"]]}
+]
