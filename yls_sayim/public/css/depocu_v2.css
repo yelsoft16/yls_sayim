@@ -1,0 +1,1729 @@
+/* apps/yls_sayim/yls_sayim/public/css/depocu_v2.css */
+
+/* BASE (Mobile First - < 768px) */
+.depocu-v2-container {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    background-color: var(--body-bg);
+    color: var(--text-color);
+    font-size: 16px; /* Base font size to prevent iOS zoom */
+    min-height: 100vh;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+}
+
+/* CARDS */
+.depocu-card {
+    background-color: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    padding: 20px;
+    box-shadow: var(--shadow-sm, 0 2px 4px rgba(0,0,0,0.04));
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.depocu-info-card {
+    background-color: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 16px;
+}
+
+.depocu-batch-card {
+    background-color: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 16px;
+    position: relative;
+    transition: all 0.2s ease;
+}
+
+.depocu-batch-card:active {
+    background-color: var(--highlight-color, var(--bg-light-gray));
+    opacity: 0.95;
+}
+
+.depocu-batch-card.selected {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 1px var(--primary);
+}
+
+/* TYPOGRAPHY */
+.depocu-title {
+    font-size: 18px;
+    font-weight: 600;
+    margin: 0 0 8px 0;
+    color: var(--text-color);
+}
+
+.depocu-text-muted {
+    color: var(--text-muted);
+    font-size: 14px;
+}
+
+/* BUTTONS */
+.depocu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 16px;
+    min-height: 44px; /* Touch-friendly tap target */
+    border-radius: 6px;
+    font-size: 16px;
+    font-weight: 500;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: all 0.2s ease;
+    text-align: center;
+    gap: 8px;
+    user-select: none;
+}
+
+.depocu-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.depocu-btn-primary {
+	background-color: var(--primary);
+	color: var(--fg-color);
+	border-color: var(--primary);
+}
+
+.depocu-btn-primary:active:not(:disabled) {
+    filter: brightness(0.9);
+}
+
+.depocu-btn-secondary {
+    background-color: transparent;
+    color: var(--text-color);
+    border-color: var(--border-color);
+}
+
+.depocu-btn-secondary:active:not(:disabled) {
+    background-color: var(--bg-light-gray);
+    opacity: 0.95;
+}
+
+.depocu-btn-danger {
+    background-color: transparent;
+    color: var(--danger);
+    border-color: var(--danger);
+}
+
+.depocu-btn-danger:active:not(:disabled) {
+	background-color: var(--danger);
+	color: var(--fg-color);
+}
+
+.depocu-btn-success {
+	background-color: var(--success);
+	color: var(--fg-color);
+	border-color: var(--success);
+}
+
+.depocu-btn-success:active:not(:disabled) {
+    filter: brightness(0.9);
+}
+
+/* INPUTS */
+.depocu-form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.depocu-form-group-lg {
+    margin-bottom: 20px;
+}
+
+.depocu-label {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-color);
+    margin-left: 2px;
+}
+
+.depocu-input, 
+.depocu-select {
+    width: 100%;
+    min-height: 48px;
+    padding: 12px 14px;
+    font-size: 16px;
+    border: 2px solid var(--border-color);
+    border-radius: 8px;
+    background-color: var(--control-bg, var(--card-bg));
+    color: var(--text-color);
+    transition: all 0.2s ease;
+    box-sizing: border-box;
+}
+
+.depocu-input:focus, 
+.depocu-select:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(var(--primary-rgb, 63, 114, 175), 0.15);
+}
+
+.depocu-input-lg,
+.depocu-select-lg {
+    font-size: 17px;
+    font-weight: 500;
+}
+
+/* LISTS */
+.depocu-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.depocu-suggestion-list {
+    background-color: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    max-height: 250px;
+    overflow-y: auto;
+    box-shadow: var(--shadow-base, 0 4px 6px rgba(0,0,0,0.1));
+}
+
+.depocu-suggestion-item {
+    padding: 12px 16px;
+    min-height: 44px;
+    border-bottom: 1px solid var(--border-color);
+    cursor: pointer;
+}
+
+.depocu-suggestion-item:last-child {
+    border-bottom: none;
+}
+
+.depocu-suggestion-item:active {
+    background-color: var(--highlight-color, var(--bg-light-gray));
+    opacity: 0.95;
+}
+
+/* BADGES */
+.depocu-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+.depocu-badge-fefo {
+    background-color: var(--success-light);
+    color: var(--success);
+    border: 1px solid var(--success-muted);
+}
+
+.depocu-badge-warning {
+    background-color: var(--warning-light);
+    color: var(--warning);
+    border: 1px solid var(--warning-muted);
+}
+
+.depocu-badge-danger {
+    background-color: var(--danger-light);
+    color: var(--danger);
+    border: 1px solid var(--danger-muted);
+}
+
+/* GRID / LAYOUT UTILS */
+.depocu-flex-between {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.depocu-flex-gap {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+/* TABLET (768px - 1024px) */
+@media (min-width: 768px) {
+    .depocu-v2-container {
+        padding: 32px 24px;
+        max-width: 800px;
+        margin: 0 auto;
+        gap: 24px;
+    }
+
+    .depocu-grid-2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+    }
+
+    .depocu-list {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 20px;
+    }
+    
+    .depocu-suggestion-list {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .depocu-card {
+        padding: 24px;
+    }
+}
+
+/* DESKTOP (> 1024px) */
+@media (min-width: 1024px) {
+    .depocu-v2-container {
+        max-width: 1000px;
+        padding: 48px 24px;
+    }
+
+    .depocu-list {
+        grid-template-columns: repeat(3, 1fr);
+        gap: 24px;
+    }
+    
+    .depocu-card {
+        padding: 32px;
+    }
+    
+    .depocu-batch-card {
+        padding: 24px;
+    }
+    
+    .depocu-btn {
+        transition: all 0.2s ease, transform 0.1s ease;
+    }
+    
+    .depocu-btn:hover:not(:disabled) {
+        transform: translateY(-1px);
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+    
+    .depocu-batch-card:hover {
+        border-color: var(--primary);
+        box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+    }
+    
+.depocu-suggestion-item:hover {
+        background-color: var(--highlight-color, var(--bg-light-gray));
+    }
+}
+
+/* DASHBOARD STYLES */
+.depocu-dashboard {
+	padding: 0;
+	max-width: 1200px;
+	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+}
+
+.depocu-dashboard-header {
+	margin-bottom: 32px;
+}
+
+.depocu-dashboard-title {
+	font-size: 28px;
+	font-weight: 800;
+	margin: 0 0 8px 0;
+	color: var(--heading-color);
+	letter-spacing: -0.02em;
+}
+
+.depocu-dashboard-date {
+	font-size: 15px;
+	color: var(--text-muted);
+	font-weight: 500;
+}
+
+.depocu-stats-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+	gap: 20px;
+	margin-bottom: 32px;
+}
+
+.depocu-stat-card {
+	background-color: var(--card-bg);
+	border: 1px solid var(--border-color);
+	border-radius: 16px;
+	padding: 24px;
+	box-shadow: var(--shadow-sm);
+	transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.depocu-stat-card:hover {
+	border-color: var(--primary);
+	box-shadow: var(--shadow-md, 0 4px 12px rgba(0,0,0,0.08));
+	transform: translateY(-4px);
+}
+
+.depocu-stat-icon {
+	font-size: 28px;
+	margin-bottom: 12px;
+	line-height: 1;
+}
+
+.depocu-stat-value {
+	font-size: 32px;
+	font-weight: 800;
+	color: var(--text-color);
+	margin-bottom: 6px;
+	letter-spacing: -0.01em;
+}
+
+.depocu-stat-label {
+	font-size: 13px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	color: var(--text-muted);
+}
+
+.depocu-skeleton {
+	pointer-events: none;
+	animation: skeleton-pulse 1.5s ease-in-out infinite;
+}
+
+.depocu-skeleton-value {
+	height: 32px;
+	width: 60%;
+	background-color: var(--border-color);
+	border-radius: 4px;
+	margin-bottom: 8px;
+}
+
+.depocu-skeleton-label {
+	height: 14px;
+	width: 80%;
+	background-color: var(--border-color);
+	border-radius: 4px;
+}
+
+.depocu-section {
+	background-color: var(--card-bg);
+	border: 1px solid var(--border-color);
+	border-radius: 12px;
+	padding: 20px;
+	margin-bottom: 24px;
+	box-shadow: var(--shadow-sm);
+}
+
+.depocu-section-title {
+	font-size: 16px;
+	font-weight: 600;
+	margin: 0 0 16px 0;
+	color: var(--heading-color);
+}
+
+.depocu-transfer-list {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.depocu-transfer-item {
+	padding: 12px;
+	border-radius: 8px;
+	border: 1px solid var(--border-color);
+	transition: all 0.2s ease;
+}
+
+.depocu-transfer-item:hover {
+	background-color: var(--bg-light-gray);
+	border-color: var(--primary);
+}
+
+.depocu-transfer-main {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 12px;
+	margin-bottom: 4px;
+}
+
+.depocu-transfer-date,
+.depocu-transfer-route {
+	font-size: 13px;
+	color: var(--text-muted);
+}
+
+.depocu-actions {
+	display: flex;
+	justify-content: center;
+	padding: 16px 0;
+	margin-top: 16px;
+}
+
+.depocu-btn-large {
+	padding: 16px 32px;
+	font-size: 18px;
+	font-weight: 700;
+	width: 100%;
+	max-width: 480px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	border-radius: 12px;
+	box-shadow: 0 10px 15px -3px rgba(var(--primary-rgb), 0.3);
+}
+
+.depocu-btn-large small {
+    font-size: 13px;
+    opacity: 0.9;
+    font-weight: 500;
+}
+
+.depocu-error-card {
+	background-color: var(--card-bg);
+	border: 1px solid var(--danger);
+	border-radius: 12px;
+	padding: 20px;
+	text-align: center;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	box-shadow: var(--shadow-sm);
+}
+
+.depocu-empty {
+	text-align: center;
+	padding: 32px;
+	color: var(--text-muted);
+	font-size: 14px;
+}
+
+@keyframes skeleton-pulse {
+	0%,
+	100% {
+		opacity: 0.55;
+	}
+
+	50% {
+		opacity: 1;
+	}
+}
+
+@media (max-width: 768px) {
+    .depocu-dashboard {
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+    }
+
+	.depocu-dashboard-header {
+		margin-bottom: 16px;
+	}
+
+	.depocu-actions {
+		margin-bottom: 24px;
+		margin-top: 0;
+	}
+
+	.depocu-stats-grid {
+		grid-template-columns: 1fr;
+	}
+
+	.depocu-stat-value {
+		font-size: 24px;
+	}
+
+	.depocu-dashboard-title {
+		font-size: 20px;
+	}
+
+	.depocu-transfer-main {
+		flex-direction: column;
+		align-items: flex-start;
+	}
+	
+	.depocu-actions {
+	    position: fixed;
+	    bottom: 0;
+	    left: 0;
+	    right: 0;
+	    background-color: var(--card-bg);
+	    padding: 16px;
+	    border-top: 1px solid var(--border-color);
+	    z-index: 20;
+	    box-shadow: 0 -4px 12px rgba(0,0,0,0.05);
+	    margin: 0;
+	}
+	
+	.depocu-btn-large {
+	    max-width: none;
+	}
+}
+
+/* Mode selection cards */
+.depocu-mode-grid {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 24px;
+}
+
+.depocu-mode-card {
+	background-color: var(--card-bg);
+	border: 1px solid var(--border-color);
+	border-radius: 16px;
+	padding: 32px 24px;
+	cursor: pointer;
+	transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	align-items: center;
+	text-align: center;
+	position: relative;
+	overflow: hidden;
+}
+
+.depocu-mode-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 4px;
+    background-color: var(--primary);
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+
+.depocu-mode-card:hover {
+	box-shadow: var(--shadow-lg, 0 10px 25px rgba(0,0,0,0.1));
+	transform: translateY(-6px);
+	border-color: var(--primary);
+}
+
+.depocu-mode-card:hover::before {
+    opacity: 1;
+}
+
+.depocu-mode-card[data-testid="mode-free"] {
+    background-color: var(--bg-light-gray);
+    border: 2px solid var(--primary);
+}
+
+.depocu-mode-icon {
+	font-size: 40px;
+	line-height: 1;
+	margin-bottom: 8px;
+}
+
+.depocu-mode-title {
+	font-size: 20px;
+	font-weight: 700;
+	color: var(--text-color);
+	margin: 0;
+}
+
+.depocu-mode-card[data-testid="mode-free"] .depocu-mode-title {
+	color: var(--primary);
+	font-weight: 700;
+}
+
+.depocu-mode-desc {
+	font-size: 14px;
+	color: var(--text-muted);
+	line-height: 1.4;
+}
+
+@media (max-width: 768px) {
+	.depocu-mode-grid {
+		grid-template-columns: 1fr;
+		gap: 16px;
+	}
+
+    .depocu-mode-card {
+        padding: 24px 16px;
+    }
+}
+
+/* Batches screen sticky header/footer and FEFO markers */
+.depocu-batches-header {
+	position: sticky;
+	top: 0;
+	background-color: var(--card-bg);
+	padding: 20px;
+	border-bottom: 1px solid var(--border-color);
+	z-index: 100;
+	margin: -16px -16px 16px -16px;
+	border-radius: 12px 12px 0 0;
+	box-shadow: 0 4px 15px rgba(0,0,0,0.08);
+}
+
+.depocu-batches-meta {
+	display: flex;
+	gap: 20px;
+	margin-top: 16px;
+	font-size: 14px;
+	color: var(--text-muted);
+}
+
+.depocu-batch-mismatch {
+	color: var(--danger);
+	font-weight: 600;
+}
+
+.depocu-batches-footer {
+	position: sticky;
+	bottom: 0;
+	background-color: var(--card-bg);
+	padding: 16px 20px;
+	border-top: 1px solid var(--border-color);
+	z-index: 100;
+	margin: 16px -16px -16px -16px;
+	border-radius: 0 0 12px 12px;
+	box-shadow: 0 -4px 15px rgba(0,0,0,0.08);
+}
+
+.depocu-btn-huge {
+    min-height: 56px;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.depocu-btn-next {
+    background-color: var(--primary);
+    border: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+}
+
+.depocu-btn-next:active {
+    transform: translateY(1px);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+}
+
+.depocu-action-area-fixed {
+    margin-top: 32px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border-color);
+}
+
+.depocu-batch-card.fefo-safe {
+	border-left-color: var(--green-500);
+}
+
+.depocu-batch-card.fefo-warning {
+	border-left-color: var(--yellow-500);
+}
+
+.depocu-batch-card.fefo-critical {
+	border-left-color: var(--red-500);
+}
+
+.depocu-batch-info {
+	display: flex;
+	justify-content: space-between;
+	align-items: flex-start;
+	gap: 12px;
+	margin-bottom: 8px;
+}
+
+.depocu-batch-main {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.depocu-batch-id {
+	font-size: 16px;
+}
+
+.depocu-batch-expiry {
+	font-size: 13px;
+	color: var(--text-muted);
+}
+
+.depocu-batch-qty-info {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	font-size: 13px;
+	text-align: right;
+}
+
+.depocu-batch-available {
+	color: var(--green-500);
+	font-weight: 500;
+}
+
+.depocu-batch-suggested {
+	color: var(--text-muted);
+}
+
+.depocu-batch-input-wrap {
+	display: flex;
+	justify-content: flex-end;
+}
+
+.depocu-batch-input {
+	max-width: 120px;
+	text-align: right;
+}
+
+.depocu-btn-sm {
+    padding: 6px 12px;
+    font-size: 14px;
+    min-height: 36px;
+}
+
+/* Mode badges and full-width button */
+.depocu-mode-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: 500;
+    margin-bottom: 16px;
+}
+
+.depocu-mode-badge-free {
+    background-color: var(--green-100);
+    color: var(--green-600);
+}
+
+.depocu-mode-badge-linked {
+    background-color: var(--blue-100);
+    color: var(--blue-600);
+}
+
+.depocu-btn-full {
+    width: 100%;
+    margin-top: 12px;
+}
+
+/* Toast notifications */
+.depocu-toast-container {
+	position: fixed;
+	bottom: 24px;
+	right: 24px;
+	z-index: 2000;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	max-width: 400px;
+	width: calc(100vw - 48px);
+	pointer-events: none;
+}
+
+.depocu-toast {
+	padding: 16px 20px;
+	border-radius: 12px;
+	font-size: 15px;
+	font-weight: 500;
+	background: var(--card-bg);
+	color: var(--text-color);
+	border: 1px solid var(--border-color);
+	box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+	animation: toastSlideIn 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	pointer-events: auto;
+}
+
+.depocu-toast.toast-success {
+	border-left: 6px solid var(--green-500);
+}
+
+.depocu-toast.toast-error {
+	border-left: 6px solid var(--red-500);
+}
+
+.depocu-toast-icon {
+	font-size: 20px;
+	flex-shrink: 0;
+}
+
+.depocu-toast-message {
+	line-height: 1.4;
+}
+
+@keyframes toastSlideIn {
+	from {
+		opacity: 0;
+		transform: translateX(100%);
+	}
+
+	to {
+		opacity: 1;
+		transform: translateX(0);
+	}
+}
+
+@keyframes toastSlideOut {
+	from {
+		opacity: 1;
+		transform: translateX(0);
+	}
+
+	to {
+		opacity: 0;
+		transform: translateX(100%);
+	}
+}
+
+/* Depocu V2 Flow Enhancements */
+
+/* Badges and mode indicators */
+.depocu-mode-badge-container {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 24px;
+    padding-bottom: 16px;
+    border-bottom: 1px dashed var(--border-color);
+}
+
+.depocu-mode-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 16px;
+    border-radius: 20px;
+    font-weight: 600;
+    font-size: 14px;
+}
+
+.depocu-mode-badge-free {
+    background-color: var(--green-100);
+    color: var(--green-700);
+    border: 1px solid var(--green-300);
+}
+
+.depocu-mode-description {
+    font-size: 13px;
+    color: var(--text-muted);
+}
+
+/* Form Groups and Cards */
+.depocu-form-card {
+    background-color: var(--bg-color);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 16px;
+    margin-bottom: 24px;
+}
+
+.depocu-form-group {
+    margin-bottom: 16px;
+}
+
+.depocu-form-group:last-child {
+    margin-bottom: 0;
+}
+
+.depocu-required {
+    color: var(--red-500);
+    margin-left: 4px;
+}
+
+.depocu-helper-text {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 4px;
+}
+
+.depocu-input-lg,
+.depocu-select-lg {
+    min-height: 48px;
+    font-size: 16px;
+    padding: 12px 16px;
+    border-radius: 8px;
+    background-color: var(--card-bg);
+    border: 1px solid var(--border-color);
+}
+
+.depocu-input-lg:focus,
+.depocu-select-lg:focus {
+    border-color: var(--blue-500);
+    box-shadow: 0 0 0 2px var(--blue-100);
+}
+
+.depocu-qty-input {
+    font-size: 18px;
+    font-weight: 600;
+    text-align: right;
+}
+
+.depocu-item-selected-name {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--green-700);
+    background-color: var(--green-100);
+    padding: 8px 12px;
+    border-radius: 6px;
+    margin-top: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.depocu-success-icon {
+    font-weight: bold;
+}
+
+/* Actions */
+.depocu-action-area {
+    margin-top: 24px;
+}
+
+.depocu-btn-huge {
+    min-height: 56px;
+    font-size: 16px;
+    font-weight: 600;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+    transition: all 0.2s ease;
+}
+
+.depocu-btn-huge:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 8px -1px rgba(0, 0, 0, 0.15), 0 3px 6px -1px rgba(0, 0, 0, 0.1);
+}
+
+.depocu-btn-huge:active:not(:disabled) {
+    transform: translateY(0);
+}
+
+.depocu-inline-status {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 12px 14px;
+	border-radius: 8px;
+	border: 1px solid var(--border-color);
+	background: var(--bg-light-gray);
+	margin-bottom: 16px;
+}
+
+.depocu-inline-status strong {
+	font-size: 13px;
+	text-transform: uppercase;
+	letter-spacing: 0.02em;
+}
+
+.depocu-inline-status.is-error {
+	border-color: var(--red-300, var(--danger));
+	background: var(--red-50, rgba(220, 53, 69, 0.08));
+	color: var(--red-700, var(--danger));
+}
+
+.depocu-inline-status.is-success {
+	border-color: var(--green-300, var(--success));
+	background: var(--green-50, rgba(40, 167, 69, 0.08));
+	color: var(--green-700, var(--success));
+}
+
+.depocu-inline-status-compact {
+	margin-top: 12px;
+	margin-bottom: 0;
+}
+
+.depocu-transition-card {
+	border: 1px dashed var(--border-color);
+	border-radius: 10px;
+	padding: 14px 16px;
+	margin-bottom: 16px;
+	background: var(--card-bg);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.depocu-transition-card.is-ready {
+	border-color: var(--green-400, var(--success));
+	background: var(--green-50, rgba(40, 167, 69, 0.06));
+}
+
+.depocu-transition-card.is-pending {
+	border-color: var(--yellow-400, var(--warning));
+	background: var(--yellow-50, rgba(255, 193, 7, 0.08));
+}
+
+.depocu-transition-card-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 12px;
+}
+
+.depocu-transition-message {
+	font-size: 13px;
+	color: var(--text-muted);
+}
+
+.depocu-transition-pill {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: 4px 10px;
+	border-radius: 999px;
+	font-size: 12px;
+	font-weight: 600;
+	border: 1px solid currentColor;
+}
+
+.depocu-transition-pill.is-ready {
+	color: var(--green-700, var(--success));
+}
+
+.depocu-transition-pill.is-pending {
+	color: var(--yellow-700, var(--warning));
+}
+
+.depocu-batches-meta {
+	flex-wrap: wrap;
+	align-items: stretch;
+	gap: 10px;
+}
+
+.depocu-batch-summary-preview {
+	margin-top: 12px;
+	margin-bottom: 0;
+}
+
+.depocu-batches-metric {
+	min-width: 120px;
+	padding: 10px 12px;
+	border-radius: 8px;
+	background: var(--bg-light-gray);
+	border: 1px solid var(--border-color);
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	color: var(--text-color);
+}
+
+.depocu-batch-summary-preview .depocu-batches-metric {
+	flex: 1 1 120px;
+}
+
+.depocu-batches-metric-label {
+	font-size: 12px;
+	color: var(--text-muted);
+	text-transform: uppercase;
+	letter-spacing: 0.02em;
+}
+
+.depocu-batches-metric.is-match {
+	border-color: var(--green-300, var(--success));
+	background: var(--green-50, rgba(40, 167, 69, 0.06));
+}
+
+.depocu-batches-metric.is-mismatch {
+	border-color: var(--red-300, var(--danger));
+	background: var(--red-50, rgba(220, 53, 69, 0.06));
+}
+
+.depocu-batch-match-state {
+	display: inline-flex;
+	align-items: center;
+	font-weight: 600;
+	color: var(--green-700, var(--success));
+}
+
+.depocu-batches-footer {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.depocu-batches-footer-summary {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 10px 12px;
+	border-radius: 8px;
+	border: 1px solid var(--border-color);
+	background: var(--bg-light-gray);
+	font-size: 13px;
+}
+
+.depocu-batches-footer-summary.is-match {
+	border-color: var(--green-300, var(--success));
+	background: var(--green-50, rgba(40, 167, 69, 0.06));
+}
+
+.depocu-batches-footer-summary.is-mismatch {
+	border-color: var(--red-300, var(--danger));
+	background: var(--red-50, rgba(220, 53, 69, 0.06));
+}
+
+@media (max-width: 768px) {
+	.depocu-transition-card-head,
+	.depocu-batches-footer .depocu-flex-between {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.depocu-batches-meta {
+		flex-direction: column;
+	}
+
+	.depocu-batches-footer .depocu-flex-gap {
+		width: 100%;
+	}
+
+	.depocu-batches-footer .depocu-flex-gap .depocu-btn {
+		flex: 1;
+	}
+	}
+
+@media (max-width: 768px) {
+	.depocu-toast-container {
+		left: 16px;
+		max-width: none;
+	}
+}
+
+/* Wave 2 polish overrides */
+.depocu-card,
+.depocu-info-card,
+.depocu-batch-card {
+	border-radius: 12px;
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.05);
+}
+
+.depocu-info-card,
+.depocu-batch-card {
+	padding: 18px;
+}
+
+.depocu-label {
+	font-size: 16px;
+	font-weight: 700;
+	letter-spacing: -0.01em;
+}
+
+.depocu-helper-text {
+	font-size: 13px;
+	line-height: 1.45;
+	margin-top: 6px;
+}
+
+.depocu-input,
+.depocu-select,
+.depocu-input-lg,
+.depocu-select-lg {
+	border-radius: 10px;
+	border-width: 1px;
+	box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.02);
+}
+
+.depocu-dashboard {
+	padding: 4px 0 20px;
+	gap: 18px;
+}
+
+.depocu-dashboard-header {
+	margin-bottom: 0;
+}
+
+.depocu-dashboard-title {
+	font-size: clamp(28px, 4vw, 34px);
+	margin-bottom: 4px;
+}
+
+.depocu-dashboard-hero {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	padding: 18px;
+	border: 1px solid rgba(var(--primary-rgb, 63, 114, 175), 0.16);
+	border-radius: 16px;
+	background: linear-gradient(180deg, rgba(var(--primary-rgb, 63, 114, 175), 0.12), rgba(var(--primary-rgb, 63, 114, 175), 0.04));
+	box-shadow: 0 14px 28px rgba(var(--primary-rgb, 63, 114, 175), 0.16);
+}
+
+.depocu-dashboard-kicker {
+	font-size: 12px;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--primary);
+	margin-bottom: 6px;
+}
+
+.depocu-dashboard-hero-title {
+	font-size: clamp(24px, 4vw, 32px);
+	line-height: 1.1;
+	margin: 0 0 8px;
+	color: var(--heading-color);
+}
+
+.depocu-dashboard-hero-subtitle {
+	margin: 0;
+	font-size: 14px;
+	line-height: 1.5;
+	color: var(--text-muted);
+}
+
+.depocu-dashboard-cta {
+	max-width: none;
+	width: 100%;
+	justify-content: flex-start;
+	align-items: center;
+	flex-direction: row;
+	gap: 14px;
+	padding: 18px 20px;
+	border-radius: 14px;
+	text-align: left;
+	box-shadow: 0 16px 28px rgba(var(--primary-rgb, 63, 114, 175), 0.28);
+}
+
+.depocu-dashboard-cta-icon {
+	font-size: 28px;
+	line-height: 1;
+	flex-shrink: 0;
+}
+
+.depocu-dashboard-cta-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	align-items: flex-start;
+}
+
+.depocu-dashboard-cta-title {
+	font-size: 18px;
+	font-weight: 800;
+	line-height: 1.2;
+}
+
+.depocu-dashboard-cta-subtitle {
+	font-size: 13px;
+	opacity: 0.92;
+	line-height: 1.35;
+}
+
+.depocu-stats-grid {
+	margin-bottom: 20px;
+	gap: 16px;
+}
+
+.depocu-stat-card {
+	border-radius: 14px;
+	padding: 22px;
+	box-shadow: 0 8px 20px rgba(0, 0, 0, 0.05);
+}
+
+.depocu-stat-card:hover {
+	box-shadow: 0 14px 28px rgba(0, 0, 0, 0.08);
+	transform: translateY(-3px);
+}
+
+.depocu-section {
+	margin-bottom: 0;
+	padding: 18px;
+	border-radius: 14px;
+}
+
+.depocu-transfer-item {
+	padding: 14px;
+	border-radius: 10px;
+}
+
+.depocu-mode-screen {
+	gap: 20px;
+}
+
+.depocu-mode-intro {
+	text-align: center;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.depocu-mode-kicker {
+	font-size: 12px;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--primary);
+}
+
+.depocu-mode-heading {
+	margin: 0;
+	font-size: 24px;
+	font-weight: 800;
+}
+
+.depocu-mode-intro-copy {
+	margin: 0 auto;
+	max-width: 560px;
+	font-size: 14px;
+	line-height: 1.5;
+	color: var(--text-muted);
+}
+
+.depocu-mode-grid {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 18px;
+}
+
+.depocu-mode-card {
+	min-height: 220px;
+	aspect-ratio: 1 / 1;
+	justify-content: center;
+	padding: 24px 20px;
+	border-radius: 18px;
+	gap: 10px;
+	box-shadow: 0 10px 24px rgba(0, 0, 0, 0.05);
+}
+
+.depocu-mode-card:hover {
+	transform: translateY(-4px);
+	box-shadow: 0 16px 32px rgba(0, 0, 0, 0.1);
+}
+
+.depocu-mode-card[data-testid="mode-free"] {
+	background: linear-gradient(180deg, rgba(var(--primary-rgb, 63, 114, 175), 0.1), rgba(var(--primary-rgb, 63, 114, 175), 0.03));
+	border-width: 2px;
+	box-shadow: 0 16px 28px rgba(var(--primary-rgb, 63, 114, 175), 0.16);
+}
+
+.depocu-mode-card-tag {
+	position: absolute;
+	top: 14px;
+	right: 14px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: 5px 10px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	background: rgba(var(--primary-rgb, 63, 114, 175), 0.12);
+	color: var(--primary);
+}
+
+.depocu-mode-icon-lg {
+	font-size: 48px;
+}
+
+.depocu-mode-desc {
+	max-width: 240px;
+}
+
+.depocu-details-card {
+	gap: 18px;
+}
+
+.depocu-details-header {
+	padding-bottom: 2px;
+	border-bottom: 1px solid var(--border-color);
+}
+
+.depocu-details-lead {
+	margin: 0;
+	font-size: 14px;
+	line-height: 1.55;
+	color: var(--text-muted);
+}
+
+.depocu-form-layout {
+	display: grid;
+	grid-template-columns: 1fr;
+	gap: 16px;
+}
+
+.depocu-form-section {
+	padding: 18px;
+	border: 1px solid var(--border-color);
+	border-radius: 14px;
+	background: var(--control-bg, var(--card-bg));
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.depocu-form-section-separator {
+	border-style: solid;
+}
+
+.depocu-form-section-head {
+	margin-bottom: 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.depocu-form-section-title {
+	margin: 0;
+	font-size: 17px;
+	font-weight: 800;
+	color: var(--heading-color);
+}
+
+.depocu-form-section-copy {
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.45;
+	color: var(--text-muted);
+}
+
+.depocu-item-selected-name {
+	border-radius: 10px;
+	padding: 10px 12px;
+}
+
+.depocu-transition-card {
+	margin-bottom: 0;
+	border-radius: 12px;
+	padding: 16px;
+}
+
+.depocu-transition-message {
+	line-height: 1.45;
+}
+
+.depocu-action-area-fixed {
+	margin-top: 0;
+	padding-top: 18px;
+	position: sticky;
+	bottom: 0;
+	background: linear-gradient(180deg, rgba(255, 255, 255, 0), var(--card-bg) 22%);
+	z-index: 100;
+}
+
+.depocu-action-helper {
+	margin-bottom: 10px;
+	font-size: 13px;
+	line-height: 1.45;
+	color: var(--text-muted);
+}
+
+.depocu-btn-huge,
+.depocu-details-card [data-testid="batch-select-btn"],
+.depocu-info-card [data-testid="batch-select-btn"] {
+	min-height: 60px;
+	border-radius: 14px;
+	box-shadow: 0 16px 28px rgba(var(--primary-rgb, 63, 114, 175), 0.22);
+}
+
+.depocu-btn-next {
+	gap: 12px;
+	justify-content: space-between;
+	padding: 16px 18px;
+	text-transform: none;
+	letter-spacing: normal;
+}
+
+.depocu-btn-icon-circle {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 38px;
+	height: 38px;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.16);
+	font-size: 20px;
+	flex-shrink: 0;
+}
+
+.depocu-btn-copy {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	text-align: left;
+	gap: 2px;
+}
+
+.depocu-btn-text {
+	font-size: 18px;
+	font-weight: 800;
+	line-height: 1.2;
+}
+
+.depocu-btn-subtext {
+	font-size: 13px;
+	font-weight: 500;
+	opacity: 0.9;
+	line-height: 1.3;
+}
+
+.depocu-batches-header,
+.depocu-batches-footer {
+	z-index: 100;
+	backdrop-filter: blur(8px);
+	background-color: color-mix(in srgb, var(--card-bg) 92%, transparent);
+	box-shadow: 0 10px 24px rgba(0, 0, 0, 0.1);
+}
+
+.depocu-batches-header {
+	padding: 18px 20px;
+	margin: -16px -16px 14px -16px;
+}
+
+.depocu-batches-footer {
+	padding: 16px 20px calc(16px + env(safe-area-inset-bottom, 0px));
+	margin: 14px -16px -16px -16px;
+	box-shadow: 0 -12px 24px rgba(0, 0, 0, 0.12);
+}
+
+.depocu-batches-metric,
+.depocu-batches-footer-summary {
+	border-radius: 10px;
+}
+
+.depocu-toast-container {
+	left: auto;
+	right: 16px;
+	bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+	width: min(360px, calc(100vw - 32px));
+	max-width: none;
+	z-index: 2000;
+}
+
+.depocu-toast {
+	border-radius: 14px;
+	border-width: 1px;
+	box-shadow: 0 16px 32px rgba(0, 0, 0, 0.22);
+	font-weight: 600;
+}
+
+@media (min-width: 768px) {
+	.depocu-dashboard {
+		gap: 22px;
+	}
+
+	.depocu-dashboard-hero {
+		padding: 22px;
+		flex-direction: row;
+		justify-content: space-between;
+		align-items: center;
+	}
+
+	.depocu-dashboard-hero-copy {
+		max-width: 54%;
+	}
+
+	.depocu-dashboard-cta {
+		max-width: 360px;
+	}
+
+	.depocu-form-layout {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.depocu-details-card {
+		padding: 28px;
+	}
+}
+
+@media (max-width: 767px) {
+	.depocu-v2-container {
+		padding: 16px;
+		gap: 14px;
+	}
+
+	.depocu-dashboard {
+		padding: 0 0 8px;
+		gap: 14px;
+	}
+
+	.depocu-dashboard-title {
+		font-size: 24px;
+	}
+
+	.depocu-dashboard-hero {
+		padding: 16px;
+		gap: 12px;
+	}
+
+	.depocu-dashboard-hero-title {
+		font-size: 22px;
+	}
+
+	.depocu-dashboard-cta {
+		padding: 16px;
+	}
+
+	.depocu-stats-grid {
+		grid-template-columns: 1fr;
+		gap: 12px;
+	}
+
+	.depocu-stat-card,
+	.depocu-section,
+	.depocu-form-section {
+		padding: 16px;
+	}
+
+	.depocu-mode-grid {
+		grid-template-columns: 1fr;
+		gap: 14px;
+	}
+
+	.depocu-mode-card {
+		aspect-ratio: auto;
+		min-height: 0;
+		padding: 20px 16px;
+	}
+
+	.depocu-flex-between {
+		gap: 10px;
+		align-items: flex-start;
+	}
+
+	.depocu-details-header .depocu-flex-between {
+		flex-direction: column;
+	}
+
+	.depocu-btn-next {
+		padding: 14px 16px;
+	}
+
+	.depocu-btn-text {
+		font-size: 17px;
+	}
+
+	.depocu-batches-header {
+		padding: 16px;
+		margin: -16px -16px 12px -16px;
+	}
+
+	.depocu-batches-footer {
+		padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+		margin: 12px -16px -16px -16px;
+	}
+
+	.depocu-toast-container {
+		right: 12px;
+		bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+		width: calc(100vw - 24px);
+	}
+}

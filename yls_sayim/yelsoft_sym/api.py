@@ -125,6 +125,48 @@ def get_batches(item_code):
 
 
 @frappe.whitelist()
+def get_fefo_batches(item_code, warehouse, qty=1):
+	"""Return FEFO-ordered batch candidates for the given item and warehouse."""
+	from frappe.utils import flt
+	from erpnext.stock.doctype.batch.batch import get_batches as get_erpnext_batches
+
+	if not item_code:
+		frappe.throw(_("item_code is required"))
+
+	if not warehouse:
+		frappe.throw(_("warehouse is required"))
+
+	qty = flt(qty)
+	if qty <= 0:
+		frappe.throw(_("qty must be greater than zero"))
+
+	remaining_qty = qty
+	batches = []
+
+	for batch in get_erpnext_batches(item_code=item_code, warehouse=warehouse) or []:
+		batch_id = batch.get("batch_id") or batch.get("batch_no")
+		available_qty = flt(batch.get("qty"))
+
+		if not batch_id or available_qty <= 0:
+			continue
+
+		expiry_date = frappe.db.get_value("Batch", batch_id, "expiry_date")
+		suggested_qty = min(available_qty, remaining_qty) if remaining_qty > 0 else 0
+
+		batches.append({
+			"batch_id": batch_id,
+			"batch_no": batch_id,
+			"available_qty": available_qty,
+			"suggested_qty": suggested_qty,
+			"expiry_date": str(expiry_date) if expiry_date else None,
+		})
+
+		remaining_qty = max(remaining_qty - suggested_qty, 0)
+
+	return {"batches": batches}
+
+
+@frappe.whitelist()
 def create_sayim_fisi(warehouse, company=None, posting_date=None):
     """Create a new Sayim Fisi (Draft status). Returns the document name."""
     from frappe.utils import nowdate
