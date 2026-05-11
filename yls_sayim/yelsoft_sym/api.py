@@ -128,7 +128,7 @@ def get_batches(item_code):
 def get_fefo_batches(item_code, warehouse, qty=1):
 	"""Return FEFO-ordered batch candidates for the given item and warehouse."""
 	from frappe.utils import flt
-	from erpnext.stock.doctype.batch.batch import get_batches as get_erpnext_batches
+	from frappe.query_builder import functions as fn
 
 	if not item_code:
 		frappe.throw(_("item_code is required"))
@@ -140,30 +140,50 @@ def get_fefo_batches(item_code, warehouse, qty=1):
 	if qty <= 0:
 		frappe.throw(_("qty must be greater than zero"))
 
-	remaining_qty = qty
-	batches = []
+	# Query Stock Ledger Entry for batch quantities
+	sle = frappe.qb.DocType("Stock Ledger Entry")
 
-	for batch in get_erpnext_batches(item_code=item_code, warehouse=warehouse) or []:
-		batch_id = batch.get("batch_id") or batch.get("batch_no")
-		available_qty = flt(batch.get("qty"))
+	batches = (
+		frappe.qb.from_(sle)
+		.select(
+			sle.batch_no.as_("batch_id"),
+			fn.Sum(sle.actual_qty).as_("available_qty")
+		)
+		.where(
+			(sle.item_code == item_code)
+			& (sle.warehouse == warehouse)
+			& (sle.is_cancelled == 0)
+			& (sle.batch_no.isnotnull())
+			& (sle.batch_no != "")
+		)
+		.groupby(sle.batch_no)
+		.having(fn.Sum(sle.actual_qty) > 0)
+	).run(as_dict=True)
 
-		if not batch_id or available_qty <= 0:
-			continue
-
-		expiry_date = frappe.db.get_value("Batch", batch_id, "expiry_date")
-		suggested_qty = min(available_qty, remaining_qty) if remaining_qty > 0 else 0
-
-		batches.append({
-			"batch_id": batch_id,
-			"batch_no": batch_id,
-			"available_qty": available_qty,
-			"suggested_qty": suggested_qty,
+	result = []
+	for batch in batches:
+		expiry_date = frappe.db.get_value("Batch", batch.batch_id, "expiry_date")
+		result.append({
+			"batch_id": batch.batch_id,
+			"batch_no": batch.batch_id,
+			"available_qty": flt(batch.available_qty),
+			"suggested_qty": 0,
 			"expiry_date": str(expiry_date) if expiry_date else None,
 		})
 
-		remaining_qty = max(remaining_qty - suggested_qty, 0)
+	# Sort by expiry_date (FEFO: None dates last)
+	result.sort(key=lambda x: (x["expiry_date"] is None, x["expiry_date"] or ""))
 
-	return {"batches": batches}
+	# Allocate quantities
+	remaining_qty = qty
+	for batch in result:
+		suggested = min(batch["available_qty"], remaining_qty)
+		batch["suggested_qty"] = suggested
+		remaining_qty -= suggested
+		if remaining_qty <= 0:
+			break
+
+	return {"batches": result}
 
 
 @frappe.whitelist()
