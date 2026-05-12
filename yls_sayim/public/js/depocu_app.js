@@ -381,23 +381,28 @@
 			  <div class="depocu-text-muted">{{ __('Yükleniyor...') }}</div>
 			</div>
 
-			<div v-if="state.screen === 'mode'" class="depocu-card depocu-mode-screen" data-testid="mode-selection">
+            <div v-if="state.screen === 'mode'" class="depocu-card depocu-mode-screen" data-testid="mode-selection">
 			  <div class="depocu-mode-intro">
 				<div class="depocu-mode-kicker">{{ __('1. Adım') }}</div>
 				<h3 class="depocu-title depocu-mode-heading">{{ __('Transfer Türünü Seçin') }}</h3>
 				<p class="depocu-mode-intro-copy">{{ __('Serbest Transfer hızlı başlangıç içindir. Talebe Bağlı Transfer ise kaynak dokümanla ilerler.') }}</p>
 			  </div>
-			  <div class="depocu-mode-grid">
-				<div data-testid="mode-free" class="depocu-mode-card depocu-mode-card-primary" @click="selectMode('free')">
+              <div class="depocu-mode-grid">
+                <div data-testid="mode-free" class="depocu-mode-card depocu-mode-card-primary" @click="selectMode('free')">
 				  <div class="depocu-mode-card-tag">{{ __('Önerilen') }}</div>
 				  <div class="depocu-mode-icon depocu-mode-icon-lg">📤</div>
 				  <div class="depocu-mode-title">{{ __('Serbest Transfer') }}</div>
 				  <div class="depocu-mode-desc">{{ __('Depolar arası standart ve hızlı stok transferi. (Önerilen)') }}</div>
-				</div>
-				<div data-testid="mode-linked" class="depocu-mode-card depocu-mode-card-secondary" @click="selectMode('linked')">
+                </div>
+                <div data-testid="mode-linked" class="depocu-mode-card depocu-mode-card-secondary" @click="selectMode('linked')">
 				  <div class="depocu-mode-icon">🔗</div>
                   <div class="depocu-mode-title">{{ __('Talebe Bağlı Transfer') }}</div>
                   <div class="depocu-mode-desc">{{ __("Material Request'e bağlı transfer") }}</div>
+                </div>
+              </div>
+              <div style="margin-top:12px;">
+                <div class="depocu-flex-gap">
+                  <button data-testid="home-btn" class="depocu-btn depocu-btn-secondary" @click="goHome()">{{ __('Ana Sayfa') }}</button>
                 </div>
               </div>
             </div>
@@ -405,12 +410,13 @@
 			<div v-if="state.screen === 'details'" class="depocu-card depocu-details-card" data-testid="details-screen">
 			  <div class="depocu-details-header">
 				<div class="depocu-flex-between">
-				  <h3 class="depocu-title">{{ __('Transfer Detayları') }}</h3>
-				  <button data-testid="back-btn" class="depocu-btn depocu-btn-secondary" @click="goBack()">
-					{{ __('Vazgeç') }}
-				  </button>
-				</div>
-			  </div>
+                  <h3 class="depocu-title">{{ __('Transfer Detayları') }}</h3>
+                  <div class="depocu-flex-gap">
+                    <button data-testid="back-btn" class="depocu-btn depocu-btn-secondary" @click="goBack()">{{ __('Geri') }}</button>
+                    <button data-testid="home-btn" class="depocu-btn depocu-btn-secondary" @click="goHome()">{{ __('Ana Sayfa') }}</button>
+                  </div>
+                </div>
+              </div>
 
 			  <div
 				v-if="state.error || state.success"
@@ -623,11 +629,12 @@
 			<div v-if="state.screen === 'batches'" class="depocu-card" data-testid="batches-screen">
 			  <div class="depocu-batches-header">
 				<div class="depocu-flex-between">
-				  <button data-testid="back-btn" class="depocu-btn depocu-btn-secondary depocu-btn-sm" @click="state.screen = 'details'">
-					← {{ __('Transfer Detayları') }}
-				  </button>
-				  <h3 class="depocu-title" style="margin:0;">{{ state.itemName || state.itemCode || __('Parti Seçimi') }}</h3>
-				</div>
+                  <div class="depocu-flex-gap">
+                    <button data-testid="back-btn" class="depocu-btn depocu-btn-secondary depocu-btn-sm" @click="state.screen = 'details'">{{ __('Geri') }}</button>
+                    <button data-testid="home-btn" class="depocu-btn depocu-btn-secondary depocu-btn-sm" @click="goHome()">{{ __('Ana Sayfa') }}</button>
+                  </div>
+                  <h3 class="depocu-title" style="margin:0;">{{ state.itemName || state.itemCode || __('Parti Seçimi') }}</h3>
+                </div>
 				<div v-if="state.error || state.success" class="depocu-inline-status depocu-inline-status-compact" :class="state.error ? 'is-error' : 'is-success'" data-testid="batch-status-banner">
 				  <strong>{{ state.error ? __('Hata') : __('Bilgi') }}</strong>
 				  <span>{{ state.error || state.success }}</span>
@@ -704,6 +711,7 @@
 		`,
 
 		setup: function() {
+		var instance = Vue.getCurrentInstance();
 		var state = Vue.reactive({
 			screen: 'mode',
 			mode: null,
@@ -991,6 +999,14 @@
 				state.screen = 'mode';
 			}
 
+			function goHome() {
+				clearMessages();
+				resetTransferState();
+				if (instance && instance.parent && instance.parent.proxy) {
+					instance.parent.proxy.switchTab('dashboard');
+				}
+			}
+
 			function normalizeBatchQty(batch) {
 				if (!batch) {
 					return;
@@ -1223,6 +1239,7 @@
 				state: state,
 				selectMode: selectMode,
 				goBack: goBack,
+				goHome: goHome,
 				onItemInput: onItemInput,
 				syncSelectedItem: syncSelectedItem,
 				handleSourceDoctypeChange: handleSourceDoctypeChange,
