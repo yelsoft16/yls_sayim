@@ -497,3 +497,57 @@ def update_item_settings(item_code, barcodes_json, uoms_json):
 	doc.flags.ignore_validate = True
 	doc.save(ignore_permissions=True)
 	return {"success": True}
+
+
+@frappe.whitelist()
+def get_depocu_dashboard_stats():
+	"""Return dashboard statistics for Depocu frontend.
+
+	Response shape:
+	{
+		"today_transfer_count": int,
+		"pending_mr_count": int,
+		"recent_transfers": [
+			{"name": ..., "posting_date": ..., "from_warehouse": ..., "to_warehouse": ...},
+			...
+		]
+	}
+	"""
+	from frappe.utils import nowdate
+
+	# Count submitted Stock Entries of type "Material Transfer" with today's posting_date
+	today = nowdate()
+	today_transfer_count = frappe.db.count(
+		"Stock Entry",
+		filters={
+			"stock_entry_type": "Material Transfer",
+			"docstatus": 1,
+			"posting_date": today,
+		}
+	)
+
+	# Count pending Material Requests (status="Pending", docstatus=0)
+	pending_mr_count = frappe.db.count(
+		"Material Request",
+		filters={"status": "Pending", "docstatus": 0},
+	)
+
+	# Recent 5 submitted Stock Entries of type Material Transfer
+	recent = frappe.get_all(
+		"Stock Entry",
+		filters={"stock_entry_type": "Material Transfer", "docstatus": 1},
+		fields=["name", "posting_date", "from_warehouse", "to_warehouse"],
+		order_by="posting_date desc, creation desc",
+		limit=5,
+	)
+
+	# Ensure posting_date is string (frontend formats via frappe.datetime)
+	for r in recent:
+		if r.get("posting_date") is not None:
+			r["posting_date"] = str(r["posting_date"])
+
+	return {
+		"today_transfer_count": int(today_transfer_count or 0),
+		"pending_mr_count": int(pending_mr_count or 0),
+		"recent_transfers": recent,
+	}
