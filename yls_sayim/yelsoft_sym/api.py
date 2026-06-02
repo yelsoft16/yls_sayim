@@ -362,17 +362,18 @@ def onayla_sayim(sayim_fisi):
     created_batches = []
     for row in doc.sayim_kalemleri:
         if row.batch_no and row.has_batch_no:
+            prefixed_batch = f"{row.item_code}-{row.batch_no}"
             # Check if batch already exists by batch_id
-            existing = frappe.db.exists("Batch", row.batch_no)
+            existing = frappe.db.exists("Batch", prefixed_batch)
             if not existing:
                 batch = frappe.new_doc("Batch")
-                batch.batch_id = row.batch_no
+                batch.batch_id = prefixed_batch
                 batch.item = row.item_code
                 if row.expiry_date:
                     batch.expiry_date = row.expiry_date
                 batch.insert(ignore_permissions=True)
-                created_batches.append(row.batch_no)
-                frappe.msgprint(_("Yeni batch oluşturuldu: {0}").format(row.batch_no), alert=True)
+                created_batches.append(prefixed_batch)
+                frappe.msgprint(_("Yeni batch oluşturuldu: {0}").format(prefixed_batch), alert=True)
 
     # === STEP 3: Create Stock Reconciliation ===
     sr = frappe.new_doc("Stock Reconciliation")
@@ -404,7 +405,7 @@ def onayla_sayim(sayim_fisi):
             bundle.has_serial_no = 0
             bundle.total_qty = row.qty
             bundle.append("entries", {
-                "batch_no": row.batch_no,
+                "batch_no": f"{row.item_code}-{row.batch_no}",
                 "qty": row.qty,
                 "item_code": row.item_code,
                 "warehouse": doc.warehouse,
@@ -415,7 +416,7 @@ def onayla_sayim(sayim_fisi):
 
             # Keep batch_no in SR row as v16 validation still requires it when
             # use_serial_batch_fields is enabled for batch-controlled items.
-            sr_item["batch_no"] = row.batch_no
+            sr_item["batch_no"] = f"{row.item_code}-{row.batch_no}"
             sr_item["serial_and_batch_bundle"] = bundle.name
             sr_item["use_serial_batch_fields"] = 1
 

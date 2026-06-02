@@ -1,0 +1,14 @@
+{
+ "doctype": "Page",
+ "page_name": "depocu",
+ "name": "depocu",
+ "module": "Yelsoft SYM",
+ "title": "Depo İşlemleri",
+ "icon": "package",
+ "roles": [
+  {"role": "System Manager"},
+  {"role": "Stock User"},
+  {"role": "Stock Manager"}
+ ],
+ "standard": "Yes"
+}
