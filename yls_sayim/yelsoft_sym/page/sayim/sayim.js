@@ -10,6 +10,8 @@ frappe.pages['sayim'].on_page_load = function(wrapper) {
 	let fis_no = null;
 	let selected_warehouse = null;
 	let selected_item = null;
+	let selected_draft = null;
+	let draftRequestWarehouse = null;
 
 	var BARCODE_TYPES = ['', 'EAN', 'UPC-A', 'CODE-39', 'EAN-13', 'EAN-8',
 		'GS1', 'GTIN', 'GTIN-14', 'ISBN', 'ISBN-10', 'ISBN-13', 'ISSN', 'JAN', 'PZN', 'UPC'];
@@ -22,6 +24,8 @@ frappe.pages['sayim'].on_page_load = function(wrapper) {
 	var $itemSection = page.body.find('#section-item');
 	var $satirSection = page.body.find('#section-satirlar');
 	var $warehouseList = page.body.find('#warehouse-list');
+	var $draftSection = page.body.find('#section-draft-list');
+	var $draftList = page.body.find('#draft-list');
 	var $btnBaslat = page.body.find('#btn-baslat');
 	var $depoAd = page.body.find('#depo-ad');
 	var $fisNo = page.body.find('#fis-no');
@@ -71,6 +75,50 @@ frappe.pages['sayim'].on_page_load = function(wrapper) {
 		$warehouseList.find('input[type=radio]').on('change', function() {
 			selected_warehouse = $(this).val();
 			$btnBaslat.prop('disabled', false);
+			loadDraftsForWarehouse(selected_warehouse);
+		});
+	}
+
+	function loadDraftsForWarehouse(warehouse) {
+		selected_draft = null;
+		draftRequestWarehouse = warehouse;
+		$draftList.html('<div class="loading-message">Sayımlar yükleniyor...</div>');
+		$draftSection.show();
+		$btnBaslat.text('Yeni Sayım Başlat').prop('disabled', false);
+
+		frappe.call({
+			method: 'yls_sayim.yelsoft_sym.api.get_draft_sayim_list',
+			args: { warehouse: warehouse },
+			callback: function(r) {
+				if (draftRequestWarehouse !== warehouse) return;
+				if (r.message && r.message.length > 0) {
+					renderDraftList(r.message);
+				} else {
+					$draftList.html('<div class="no-results">Bu depoda taslak sayım bulunamadı</div>');
+				}
+			},
+			error: function() {
+				if (draftRequestWarehouse !== warehouse) return;
+				$draftList.html('<div class="error-message">Sayımlar yüklenirken hata oluştu</div>');
+			}
+		});
+	}
+
+	function renderDraftList(drafts) {
+		var html = '';
+		drafts.forEach(function(d) {
+			html += '<label class="sayim-warehouse-option">'
+				+ '<input type="radio" name="draft" value="' + d.name + '"> '
+				+ '<span class="sayim-wh-name">' + d.name + '</span>'
+				+ ' <span class="badge badge-taslak">Taslak</span>'
+				+ ' — ' + (d.total_items || 0) + ' kalem'
+				+ '</label>';
+		});
+		$draftList.html(html);
+
+		$draftList.find('input[type=radio]').on('change', function() {
+			selected_draft = $(this).val();
+			$btnBaslat.text('Devam Et');
 		});
 	}
 
@@ -78,32 +126,62 @@ frappe.pages['sayim'].on_page_load = function(wrapper) {
 	$btnBaslat.on('click', function() {
 		if (!selected_warehouse) return;
 
-		$btnBaslat.prop('disabled', true).text('Oluşturuluyor...');
-		frappe.call({
-			method: 'yls_sayim.yelsoft_sym.api.create_sayim_fisi',
-			args: { warehouse: selected_warehouse },
-			callback: function(r) {
-				if (r.message) {
-					fis_no = r.message;
+		if (selected_draft) {
+			$btnBaslat.prop('disabled', true).text('Yükleniyor...');
+			frappe.call({
+				method: 'yls_sayim.yelsoft_sym.api.get_sayim_fisi',
+				args: { name: selected_draft },
+				callback: function(r) {
+					if (!r.message) {
+						frappe.show_alert({message: 'Sayım yüklenemedi', indicator: 'red'});
+						$btnBaslat.prop('disabled', false).text('Devam Et');
+						return;
+					}
+					if (r.message.status !== 'Taslak') {
+						frappe.show_alert({message: 'Bu sayım onaylanmış, devam edilemez.', indicator: 'red'});
+						$btnBaslat.prop('disabled', false).text('Devam Et');
+						loadDraftsForWarehouse(selected_warehouse);
+						return;
+					}
+					fis_no = r.message.name;
 					$fisNo.text(fis_no);
 					$depoAd.text(selected_warehouse);
 					$statusBadge.html('<span class="badge badge-taslak">Taslak</span>');
-
-					// Switch to item entry screen
 					$depoSection.hide();
 					$itemSection.show();
 					$satirSection.show();
 					$itemSearch.focus();
-
-					// Load existing rows
-					loadSayimRows();
+					renderSayimRows(r.message);
+				},
+				error: function(err) {
+					frappe.show_alert({message: 'Yükleme hatası: ' + (err.message || ''), indicator: 'red'});
+					$btnBaslat.prop('disabled', false).text('Devam Et');
 				}
-			},
-			error: function(err) {
-				frappe.show_alert({message: 'Fiş oluşturulamadı: ' + (err.message || 'Hata'), indicator: 'red'});
-				$btnBaslat.prop('disabled', false).text('Sayımı Başlat');
-			}
-		});
+			});
+		} else {
+			$btnBaslat.prop('disabled', true).text('Oluşturuluyor...');
+			frappe.call({
+				method: 'yls_sayim.yelsoft_sym.api.create_sayim_fisi',
+				args: { warehouse: selected_warehouse },
+				callback: function(r) {
+					if (r.message) {
+						fis_no = r.message;
+						$fisNo.text(fis_no);
+						$depoAd.text(selected_warehouse);
+						$statusBadge.html('<span class="badge badge-taslak">Taslak</span>');
+						$depoSection.hide();
+						$itemSection.show();
+						$satirSection.show();
+						$itemSearch.focus();
+						loadSayimRows();
+					}
+				},
+				error: function(err) {
+					frappe.show_alert({message: 'Fiş oluşturulamadı: ' + (err.message || 'Hata'), indicator: 'red'});
+					$btnBaslat.prop('disabled', false).text('Yeni Sayım Başlat');
+				}
+			});
+		}
 	});
 
 	// ========== ITEM SEARCH ==========
