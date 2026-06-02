@@ -187,6 +187,30 @@ def get_fefo_batches(item_code, warehouse, qty=1):
 
 
 @frappe.whitelist()
+def get_draft_sayim_list(warehouse):
+	"""Return list of draft Sayim Fisi documents for a given warehouse."""
+
+	drafts = frappe.get_all(
+		"Sayim Fisi",
+		filters={
+			"warehouse": warehouse,
+			"status": "Taslak",
+			"docstatus": 0
+		},
+		fields=["name", "posting_date"],
+		order_by="creation desc",
+		limit=20
+	)
+
+	for d in drafts:
+		d["total_items"] = frappe.db.count("Sayim Fisi Kalemi", {"parent": d.name})
+		if d.get("posting_date"):
+			d["posting_date"] = str(d["posting_date"])
+
+	return drafts
+
+
+@frappe.whitelist()
 def create_sayim_fisi(warehouse, company=None, posting_date=None):
     """Create a new Sayim Fisi (Draft status). Returns the document name."""
     from frappe.utils import nowdate
