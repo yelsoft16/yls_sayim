@@ -146,6 +146,12 @@ class TestOkumaAkisi(unittest.TestCase):
         self.assertEqual(
             [s for s in sonuc["satirlar"] if s["fis_hesap_kod"].startswith("770")], [])
 
+    def test_dislanan_onek_icin_sifir_kova_yaratilmaz(self):
+        # M-1: dislanan 770 icin kova hic yaratilmamali (sifir kova yasak).
+        sonuc = read_ledger("2026-10-01", "2026-10-31", accounts=("720", "730", "770"))
+        self.assertNotIn("770", sonuc["toplamlar"])
+        self.assertEqual(set(sonuc["toplamlar"]), {"720", "730"})
+
     def test_govde_yapisi_firma_sunucu_sabiti(self):
         read_ledger("2026-10-01", "2026-10-31")
         govde = self.govde_gorulen[0]
@@ -180,6 +186,163 @@ class TestOkumaAkisi(unittest.TestCase):
         mikro_okuma._istek_gonder = dusen_istek
         with self.assertRaises(MikroOkumaHatasi):
             read_ledger("2026-10-01", "2026-10-31")
+
+
+class TestFirmaHaritasi(unittest.TestCase):
+    """(ÖN-1) yil -> firma: 2025 arşiv, 2026 FURLTD2026, haritada olmayan
+    gelecek yil SESSİZ BOS SONUC DEGIL — MikroOkumaHatasi."""
+
+    def test_yil_firma_tablosu(self):
+        self.assertEqual(mikro_okuma._firma_kodu(2025), "FURLTD")
+        self.assertEqual(mikro_okuma._firma_kodu(2026), "FURLTD2026")
+
+    def test_haritada_olmayan_gelecek_yil_hata(self):
+        for yil in (2027, 2028, 2035):
+            with self.subTest(yil=yil):
+                with self.assertRaises(MikroOkumaHatasi):
+                    mikro_okuma._firma_kodu(yil)
+
+    def test_read_ledger_2027_hata_verir_sessiz_sifir_yok(self):
+        # Eski davranis: FURLTD2026'a dusup 0 satir donuyordu (sessiz sifir).
+        eski = mikro_okuma._istek_gonder
+        mikro_okuma._istek_gonder = lambda govde, timeout: _sahte_yanit([])
+        try:
+            with self.assertRaises(MikroOkumaHatasi) as cm:
+                read_ledger("2027-01-01", "2027-10-31")
+            self.assertIn("haritada yok", str(cm.exception))
+        finally:
+            mikro_okuma._istek_gonder = eski
+
+
+class TestGuardAtlama(unittest.TestCase):
+    """(ÖN-2) runtime salt-okunur guard atlatma denemeleri tek tek reddedilir."""
+
+    def _reddedildi(self, sorgu):
+        self.assertIsNotNone(mikro_okuma._salt_okunur_denetim(sorgu),
+                             f"atlatma gecti: {sorgu!r}")
+
+    def test_atlatma_select_into(self):
+        self._reddedildi("SELECT * INTO dbo.x FROM MUHASEBE_FISLERI WHERE 1 = 1")
+
+    def test_atlatma_dbcc(self):
+        self._reddedildi("SELECT 1\nDBCC CHECKDB ('MUHASEBE')")
+
+    def test_atlatma_backup(self):
+        self._reddedildi("SELECT 1\nBACKUP DATABASE Muhasebe TO DISK = 'yedek.bak'")
+
+    def test_atlatma_restore(self):
+        self._reddedildi("SELECT 1\nRESTORE DATABASE Muhasebe FROM DISK = 'yedek.bak'")
+
+    def test_atlatma_newline_cok_ifade(self):
+        # ';' yok ama satir sonu yeni ifade ayiricisidir.
+        self._reddedildi("SELECT 1\nSELECT 2")
+
+    def test_diger_yasak_fiiller(self):
+        for sorgu in (
+            "SELECT 1\nALTER TABLE X ADD y INT",
+            "SELECT 1\nDROP TABLE X",
+            "SELECT 1\nTRUNCATE TABLE X",
+            "SELECT 1\nMERGE INTO X USING Y ON 1 = 1",
+            "SELECT 1\nEXECUTE sp_who2",
+            "SELECT 1\nsp_who2",
+        ):
+            with self.subTest(sorgu=sorgu):
+                self._reddedildi(sorgu)
+
+    def test_sql_oku_imzasiz_cagri_reddedilir(self):
+        # _sql_oku yalnizca modul icinden, imzali cagrilir; disaridan ret.
+        eski = mikro_okuma._istek_gonder
+        mikro_okuma._istek_gonder = lambda govde, timeout: _sahte_yanit([])
+        try:
+            with self.assertRaises(MikroOkumaHatasi):
+                mikro_okuma._sql_oku("SELECT 1", "FURLTD2026", 2026)
+        finally:
+            mikro_okuma._istek_gonder = eski
+
+    def test_sql_oku_imzali_cagri_calisir(self):
+        eski = mikro_okuma._istek_gonder
+        govde_gorulen = []
+
+        def sahte_istek(govde, timeout):
+            govde_gorulen.append(govde)
+            return _sahte_yanit([])
+
+        mikro_okuma._istek_gonder = sahte_istek
+        try:
+            sonuc = mikro_okuma._sql_oku(
+                "SELECT 1", "FURLTD2026", 2026, _imza=mikro_okuma._IC_IMZA)
+            self.assertEqual(sonuc, [])
+            self.assertEqual(govde_gorulen[0]["Mikro"]["FirmaKodu"], "FURLTD2026")
+        finally:
+            mikro_okuma._istek_gonder = eski
+
+
+class TestHesapOnEkCakismasi(unittest.TestCase):
+    """(M-9) birbirinin öneki hesap önekleri belirsizdir -> ValueError."""
+
+    def test_ic_ice_onek_yasak(self):
+        for cakisan in (("7", "730"), ("730", "7"), ("72", "720")):
+            with self.subTest(cakisan=cakisan):
+                with self.assertRaises(ValueError):
+                    mikro_okuma._sorgu_kur(
+                        date(2026, 10, 1), date(2026, 10, 31), cakisan)
+
+    def test_cakismasiz_onekler_gecerli(self):
+        sql = mikro_okuma._sorgu_kur(
+            date(2026, 10, 1), date(2026, 10, 31), ("720", "730"))
+        self.assertIsNone(mikro_okuma._salt_okunur_denetim(sql))
+
+
+class TestDonemDilimleme(unittest.TestCase):
+    """(ÖN-3/4) yil sinirindan yari-acik dilimleme; 2026 örtüşme penceresi
+    (2026-01-01..2026-01-20) YALNIZ FURLTD2026'dan okunur — çift sayım yasak."""
+
+    def setUp(self):
+        self._eski = mikro_okuma._istek_gonder
+        govde_gorulen = []
+
+        def sahte_istek(govde, timeout):
+            govde_gorulen.append(govde)
+            return _sahte_yanit([])
+
+        mikro_okuma._istek_gonder = sahte_istek
+        self.govde_gorulen = govde_gorulen
+
+    def tearDown(self):
+        mikro_okuma._istek_gonder = self._eski
+
+    def test_capraz_yil_iki_cagri(self):
+        read_ledger("2025-12-15", "2026-01-15")
+        self.assertEqual(len(self.govde_gorulen), 2)
+        ilk, ikinci = self.govde_gorulen
+        self.assertEqual(ilk["Mikro"]["FirmaKodu"], "FURLTD")
+        self.assertEqual(ilk["Mikro"]["CalismaYili"], 2025)
+        self.assertIn("fis_tarih >= '20251215'", ilk["SQLSorgu"])
+        self.assertIn("fis_tarih < '20260101'", ilk["SQLSorgu"])
+        self.assertEqual(ikinci["Mikro"]["FirmaKodu"], "FURLTD2026")
+        self.assertEqual(ikinci["Mikro"]["CalismaYili"], 2026)
+        self.assertIn("fis_tarih >= '20260101'", ikinci["SQLSorgu"])
+        self.assertIn("fis_tarih < '20260116'", ikinci["SQLSorgu"])
+
+    def test_tek_donem_tek_cagri(self):
+        read_ledger("2025-12-01", "2025-12-31")
+        self.assertEqual(len(self.govde_gorulen), 1)
+        govde = self.govde_gorulen[0]
+        self.assertEqual(govde["Mikro"]["FirmaKodu"], "FURLTD")
+        self.assertEqual(govde["Mikro"]["CalismaYili"], 2025)
+        self.assertIn("fis_tarih >= '20251201'", govde["SQLSorgu"])
+        self.assertIn("fis_tarih < '20260101'", govde["SQLSorgu"])
+
+    def test_2026_ortusme_penceresi_tek_cagri_furltd2026(self):
+        # ÖN-4 karar: arsiv kopyasi (FURLTD'deki 2026-01-20'ye kadar satir)
+        # hesaba katilmaz; 2026 tarihli donem tek cagri, FURLTD2026.
+        read_ledger("2026-01-01", "2026-01-20")
+        self.assertEqual(len(self.govde_gorulen), 1)
+        govde = self.govde_gorulen[0]
+        self.assertEqual(govde["Mikro"]["FirmaKodu"], "FURLTD2026")
+        self.assertEqual(govde["Mikro"]["CalismaYili"], 2026)
+        self.assertIn("fis_tarih >= '20260101'", govde["SQLSorgu"])
+        self.assertIn("fis_tarih < '20260121'", govde["SQLSorgu"])
 
 
 @unittest.skipUnless(CANLI, "canlı ağ testi; MIKRO_LIVE=1 ile koş")

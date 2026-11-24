@@ -4,8 +4,12 @@ Koşum: cd /home/frappe/frappe-bench/apps/yls_sayim && \
        python3 -m unittest yls_sayim.yelsoft_sym.tests.test_kg_havuzu -v
 """
 import random
+import re
+import subprocess
+import sys
 import unittest
 
+from yls_sayim.yelsoft_sym import kg_havuzu
 from yls_sayim.yelsoft_sym.kg_havuzu import allocate, to_kg
 
 # Ekim 2026 gerçek havuzları (TL)
@@ -46,6 +50,20 @@ class TestToKg(unittest.TestCase):
             to_kg("Kg", -1.0, None)
         with self.assertRaises(ValueError):
             to_kg("Adet", -3, 2.0)
+
+    def test_qty_nan_inf_negatif_inf_raises(self):
+        # M-6: sonlu olmayan miktar sessizce yayilmaz.
+        for deger in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(deger=deger):
+                with self.assertRaises(ValueError):
+                    to_kg("Kg", deger, None)
+
+    def test_factor_nan_inf_negatif_inf_raises(self):
+        # M-6: sonlu olmayan katsayi da reddedilir.
+        for deger in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(deger=deger):
+                with self.assertRaises(ValueError):
+                    to_kg("Adet", 5.0, deger)
 
 
 class TestAllocate(unittest.TestCase):
@@ -109,6 +127,35 @@ class TestAllocate(unittest.TestCase):
             result = allocate(pool, weights)
             self.assertEqual(len(result), 1000)
             self.assert_total_exact(result, pool)
+
+
+class TestGarantiAssertDegil(unittest.TestCase):
+    """(M-5) allocate sonundaki garanti assert DEGIL acik hatadir;
+    python -O'da atlanamaz."""
+
+    def test_kaynakta_assert_yok(self):
+        with open(kg_havuzu.__file__, encoding="utf-8") as f:
+            kaynak = f.read()
+        self.assertIsNone(re.search(r"\bassert\b", kaynak),
+                          "garanti assert ile kurulamaz: python -O'da atlanir")
+
+    def test_python_O_davranis_korunur(self):
+        # optimize edilmis yorumlayicida da birebir toplam garanti altinda.
+        kod = (
+            "import importlib.util, sys\n"
+            "spec = importlib.util.spec_from_file_location('kg', %r)\n"
+            "kg = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(kg)\n"
+            "r = kg.allocate(100.0, [1.0, 1.0, 1.0])\n"
+            "if r != [33.34, 33.33, 33.33] or round(sum(r), 2) != 100.0:\n"
+            "    print('BOZUK', r)\n"
+            "    sys.exit(1)\n"
+            "print('OK')\n"
+        ) % kg_havuzu.__file__
+        cikti = subprocess.run([sys.executable, "-O", "-c", kod],
+                               capture_output=True, text=True)
+        self.assertEqual(cikti.returncode, 0, cikti.stderr)
+        self.assertIn("OK", cikti.stdout)
 
 
 if __name__ == "__main__":

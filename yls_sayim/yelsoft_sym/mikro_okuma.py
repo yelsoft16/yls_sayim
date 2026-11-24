@@ -8,8 +8,13 @@ Tuzaklar (olculmus, 24.11.2026):
 - Tarih literalleri 'yyyymmdd' biciminde gonderilir; tireli 'yyyy-mm-dd'
   Turkce sunucu dilinde gun/ay takasina ugrar, sessiz veri kaybi verir.
 - 2026 verisi YALNIZ FURLTD2026 altindadir; FURLTD arsivdir
-  (fis_tarih en buyuk 2026-01-20). Tek sabit FURLTD yazilirsa Ekim 2026
-  defteri sessizce bos doner.
+  (fis_tarih en buyuk 2026-01-20). 2026-01-01..2026-01-20 arasi HER IKI
+  firmada da satir tasiyan ortusme penceresidir (olcum 24.11.2026):
+  2026 tarihli tum donemler YALNIZ FURLTD2026'dan okunur, arsiv kopyasi
+  hesaba KATILMAZ — cift sayim yasaktir (karar). Tek sabit FURLTD
+  yazilirsa Ekim 2026 defteri sessizce bos doner.
+- FIRMA_HARITASI'nda olmayan gelecek yil sessiz bos sonuc DEGILDIR,
+  MikroOkumaHatasi'dir; yeni yil acilinca once haritaya satir eklenir.
 - Fiş kimligi fis_yevmiye_no'dur; fis_sira_no DEGILDIR.
 - fis_meblag0 isaretli meblağdir: pozitif -> Borc, negatif -> Alacak.
 - 770 giderleri kapsam disidir ve istenirse de sert sekilde dislanir.
@@ -36,17 +41,24 @@ HARIC_ONEKLER = ("770",)
 
 _ONEK_DESENI = re.compile(r"[0-9]{1,10}")
 
-# Yazma fiilleri parcalardan kurulur: bu modulun kaynak metninde yazma fiili
+# Yasak fiiller parcalardan kurulur: bu modulun kaynak metninde yazma fiili
 # hic gecmesin (test_mikro_okuma grep testi), yine de calisma aninda denetlensin.
 _YAZMA_KELIMELERI = (
-    ("IN", "SERT"), ("UP", "DATE"), ("DE", "LETE"), ("EX", "EC"), ("EX", "ECUTE"),
-    ("ME", "RGE"), ("DR", "OP"), ("AL", "TER"), ("CR", "EATE"), ("TR", "UNCATE"),
-    ("GR", "ANT"),
+    ("IN", "SERT"), ("IN", "TO"), ("UP", "DATE"), ("DE", "LETE"),
+    ("EX", "EC"), ("EX", "ECUTE"), ("ME", "RGE"), ("DR", "OP"),
+    ("AL", "TER"), ("CR", "EATE"), ("TR", "UNCATE"), ("GR", "ANT"),
+    ("DB", "CC"), ("BA", "CKUP"), ("RE", "STORE"),
 )
 _YAZMA_DESENI = re.compile(
     r"\b(?:%s)\b" % "|".join(re.escape("".join(p)) for p in _YAZMA_KELIMELERI),
     re.IGNORECASE,
 )
+# Prosedur cagrisi on eki (or. "sp_who"): kelime sonu '_' ile bittigi icin
+# ayri desenle taranir.
+_SP_DESENI = re.compile(r"\bsp_", re.IGNORECASE)
+# Satir sonu da ifade ayiricisidir: noktali virgulsuz cok ifade kacmasin diye
+# satir basi yeni SELECT/WITH/GO da reddedilir (or. "SELECT 1\nSELECT 2").
+_YENI_IFADE_DESENI = re.compile(r"[\n\r][ \t]*(?:SELECT|WITH|GO)\b", re.IGNORECASE)
 
 
 class MikroOkumaHatasi(Exception):
@@ -54,22 +66,33 @@ class MikroOkumaHatasi(Exception):
 
 
 def _salt_okunur_denetim(sorgu):
-    """Salt-okunur sinir. Ihlalde hata metni, gecerliyse None doner."""
-    s = (sorgu or "").strip().rstrip(";")
+    """Salt-okunur sinir. Ihlalde hata metni, gecerliyse None doner.
+
+    Cok ifade tespiti ';' YANINDA satir sonunu da ayirici sayar; sondaki
+    tek noktali virgul / bosluk / satir sonu muaftir.
+    """
+    s = (sorgu or "").strip().rstrip(";").strip()
     if not s.upper().startswith("SELECT"):
         return "yalniz SELECT"
-    if ";" in s:
+    if ";" in s or _YENI_IFADE_DESENI.search(s):
         return "cok ifade"
-    if _YAZMA_DESENI.search(s):
+    if _YAZMA_DESENI.search(s) or _SP_DESENI.search(s):
         return "yasak anahtar kelime"
     return None
 
 
 def _firma_kodu(yil):
-    """Donem yilindan Mikro firma kodu (sunucu sabiti)."""
+    """Donem yilindan Mikro firma kodu (sunucu sabiti).
+
+    Haritada olmayan gelecek yil SESSIZ BOS SONUC degil, hatadir.
+    """
     if yil in FIRMA_HARITASI:
         return FIRMA_HARITASI[yil]
-    return FIRMA_HARITASI[max(FIRMA_HARITASI)] if yil >= 2026 else ARSIV_FIRMA
+    if yil > max(FIRMA_HARITASI):
+        raise MikroOkumaHatasi(
+            f"{yil}: yeni yil firma kodu haritada yok (FIRMA_HARITASI); "
+            "yeni yil acilinca haritaya satir eklenmeli")
+    return ARSIV_FIRMA
 
 
 def _tarih_al(deger, ad):
@@ -100,6 +123,10 @@ def _hesaplar_dogrula(hesaplar):
         temiz.append(on)
     if not temiz:
         raise ValueError("accounts bos olamaz")
+    for i, a in enumerate(temiz):
+        for b in temiz[i + 1:]:
+            if a != b and (a.startswith(b) or b.startswith(a)):
+                raise ValueError(f"ic ice hesap on eki cakismasi: {a!r} / {b!r}")
     return tuple(temiz)
 
 
@@ -194,8 +221,15 @@ def _istek_gonder(govde, timeout=ZAMAN_ASIMI):
         raise MikroOkumaHatasi(f"Mikro yaniti JSON degil: {ham[:200]}") from e
 
 
-def _sql_oku(sorgu, firma, yil):
+# Modul ici cagri imzasi: _sql_oku yalnizca bu imzayla cagrilir; disaridan
+# gelen imzasiz cagri agridan ONCE reddedilir (yalniz _sorgu_kur ciktisi gider).
+_IC_IMZA = object()
+
+
+def _sql_oku(sorgu, firma, yil, _imza=None):
     """Tek salt-okunur sorgu; yanlislikta MikroOkumaHatasi yukselir."""
+    if _imza is not _IC_IMZA:
+        raise MikroOkumaHatasi("_sql_oku yalnizca modul icinden, imzali cagrilir")
     hata = _salt_okunur_denetim(sorgu)
     if hata:
         raise MikroOkumaHatasi(f"sorgu reddedildi: {hata}")
@@ -309,7 +343,7 @@ def read_ledger(from_date, to_date, accounts=("720", "730")):
     for yil, d_ilk, d_son in _donem_dilimleri(ilk, son):
         firma = _firma_kodu(yil)
         sorgu = _sorgu_kur(d_ilk, d_son - timedelta(days=1), hesaplar)
-        for ham in _sql_oku(sorgu, firma, yil):
+        for ham in _sql_oku(sorgu, firma, yil, _imza=_IC_IMZA):
             satir = _satir_yorumla(ham)
             if _dislanir(satir["fis_hesap_kod"]):
                 continue
@@ -322,11 +356,13 @@ def read_ledger(from_date, to_date, accounts=("720", "730")):
     satirlar.sort(key=lambda s: (s["fis_tarih"], s["fis_yevmiye_no"] or 0,
                                  s["fis_satir_no"] or 0))
 
-    toplamlar = {on: _bos_toplam() for on in hesaplar}
+    # Dislanan on ek icin kova HIC yaratilmaz (sifir kova yasak).
+    kova_onekleri = tuple(on for on in hesaplar if not _dislanir(on))
+    toplamlar = {on: _bos_toplam() for on in kova_onekleri}
     hesap_toplamlari, genel = {}, _bos_toplam()
     for satir in satirlar:
-        grup = next((on for on in hesaplar if satir["fis_hesap_kod"].startswith(on)),
-                    "diger")
+        grup = next((on for on in kova_onekleri
+                     if satir["fis_hesap_kod"].startswith(on)), "diger")
         _toplam_ekle(toplamlar, grup, satir)
         _toplam_ekle(hesap_toplamlari, satir["fis_hesap_kod"], satir)
         _ekle_yerinde(genel, satir)
