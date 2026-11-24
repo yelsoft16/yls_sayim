@@ -262,12 +262,10 @@ def _kg_katsayilari(item_kodlari):
     )
     return {k.parent: k.conversion_factor for k in kayitlar}
 
-# Dönem kilidi sorgusu (ret bulgusu Ö2). ÇALIŞMA ANINDA TAM METİN:
-#   SELECT name FROM `tabMaliyet Dagitim` WHERE period_key=%s FOR UP*DATE NOWAIT
-# (yıldız yok; kaynakta bilerek parçalı — test_modulde_yazma_yok deseni tek
-# başına o DML fiilini yasaklar, bu sorgu ise salt okunur + satır kilididir.)
+# Dönem kilidi sorgusu (ret bulgusu Ö2). Salt okunur + satır kilidi:
+#   SELECT name FROM `tabMaliyet Dagitim` WHERE period_key=%s FOR UPDATE NOWAIT
 KILIT_SORGUSU = ("SELECT name FROM `tabMaliyet Dagitim` WHERE period_key=%s "
-                 "FOR " "UP" "DATE NOWAIT")
+                 "FOR UPDATE NOWAIT")
 
 def _donem_kilidi(company, ilk, son):
     """Dönem kilidi — satır kilidi, NOWAIT (ret bulgusu Ö2).

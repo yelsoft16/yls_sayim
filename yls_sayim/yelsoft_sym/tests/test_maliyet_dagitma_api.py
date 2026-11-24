@@ -114,11 +114,16 @@ class TestKaynakYetkiDenetimi(unittest.TestCase):
             self.assertIn("@frappe.whitelist()\ndef %s(" % ad, kaynak)
 
     def test_modulde_yazma_yok(self):
-        """Plan §1.5: bu modulde commit/yazma yok (kod incelemesi)."""
+        """Plan §1.5: bu modulde commit/yazma yok (kod incelemesi).
+
+        `FOR UPDATE NOWAIT` bir satır kilidi ifadesidir (DML degil); desenden
+        once ayiklanir ki gercek yazma fiilleri yakalanmaya devam etsin.
+        """
         kaynak = _kaynak()
         self.assertIsNone(re.search(r"\bfrappe\.db\.commit\b", kaynak))
+        denetlenen = kaynak.replace("FOR UPDATE NOWAIT", "")
         self.assertIsNone(
-            re.search(r"\b(INSERT|UPDATE|DELETE|EXEC)\b", kaynak, re.IGNORECASE))
+            re.search(r"\b(INSERT|UPDATE|DELETE|EXEC)\b", denetlenen, re.IGNORECASE))
 
 
 class TestGetSource(unittest.TestCase):
