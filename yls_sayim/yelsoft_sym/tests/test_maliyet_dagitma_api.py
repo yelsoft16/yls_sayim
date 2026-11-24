@@ -41,6 +41,10 @@ from yls_sayim.yelsoft_sym import maliyet_dagitma_api as api
 api.frappe = _sahte  # modul bagimliligi da sahteye bagli (has_permission cagrilari icin)
 
 MODUL_YOLU = api.__file__
+JS_YOLU = os.path.join(os.path.dirname(MODUL_YOLU), "page",
+                       "maliyet_dagitma", "maliyet_dagitma.js")
+HTML_YOLU = os.path.join(os.path.dirname(MODUL_YOLU), "page",
+                         "maliyet_dagitma", "maliyet_dagitma.html")
 YETKI_CAGRISI = 'frappe.has_permission("Maliyet Dagitim", "read", throw=True)'
 TUTAR_DESENI = re.compile(r"^-?\d+\.\d{2}$")
 
@@ -116,14 +120,17 @@ class TestKaynakYetkiDenetimi(unittest.TestCase):
             self.assertIn("@frappe.whitelist()\ndef %s(" % ad, kaynak)
 
     def test_modulde_yazma_yok(self):
-        """Plan §1.5: bu modulde commit/yazma yok (kod incelemesi).
+        """Plan §1.5: bu modulde commit/SQL DML yok (kod incelemesi).
 
-        `FOR UPDATE NOWAIT` bir satır kilidi ifadesidir (DML degil); desenden
-        once ayiklanir ki gercek yazma fiilleri yakalanmaya devam etsin.
+        `FOR UPDATE NOWAIT` bir satır kilidi ifadesidir (DML degil);
+        `md.insert(...)` ise bul-veya-olustur'un TEK yazmasidir (yeni TASLAK
+        belge ORM cagrisi, SQL DML degil). Ikisi de desenden once ayiklanir
+        ki gercek SQL DML fiilleri yakalanmaya devam etsin.
         """
         kaynak = _kaynak()
         self.assertIsNone(re.search(r"\bfrappe\.db\.commit\b", kaynak))
-        denetlenen = kaynak.replace("FOR UPDATE NOWAIT", "")
+        denetlenen = (kaynak.replace("FOR UPDATE NOWAIT", "")
+                      .replace("md.insert(ignore_permissions=True)", ""))
         self.assertIsNone(
             re.search(r"\b(INSERT|UPDATE|DELETE|EXEC)\b", denetlenen, re.IGNORECASE))
 
@@ -1036,6 +1043,170 @@ class TestCakismaZorunlu(unittest.TestCase):
         """preview + create_snapshot + create_lcv üçü de _cakisma_zorunlu çağırır."""
         for uc in ("preview", "create_snapshot", "create_lcv"):
             self.assertIn("_cakisma_zorunlu(", _govde(uc), uc)
+
+
+# ------------------------- GÖREV: bul-veya-oluştur + Desk Page buton bağları
+
+DONEM_ANAHTARI = "Furisan Gıda Sanayi|2026-10-01|2026-10-31"
+
+
+class _SahteMdBelge:
+    """Maliyet Dagitim belge muadili — insert isareti (_eklenen) sayar."""
+
+    def __init__(self, veri):
+        self.__dict__["_alanlar"] = dict(veri)
+        self.__dict__["_eklenen"] = 0
+        self.__dict__["docstatus"] = veri.get("docstatus", 0)
+        if "name" not in self.__dict__["_alanlar"]:
+            self.__dict__["_alanlar"]["name"] = "MDA-2026-0999"
+
+    def insert(self, ignore_permissions=False):
+        self.__dict__["_eklenen"] += 1
+        self.__dict__["docstatus"] = 0
+        return self
+
+    def get(self, anahtar, varsayilan=None):
+        return self.__dict__["_alanlar"].get(anahtar, varsayilan)
+
+    def __getattr__(self, anahtar):
+        try:
+            return self.__dict__["_alanlar"][anahtar]
+        except KeyError:
+            raise AttributeError(anahtar)
+
+
+class TestDonemBelgesi(unittest.TestCase):
+    """_donem_belgesi: mevcut belgeyi bulur / yoksa oluşturur (insert işareti)."""
+
+    def setUp(self):
+        self._eski = api.frappe
+        self.bulunan, self.olusturulan, self.cagrilar = [], [], []
+        self.filtre = None
+        sahte = types.SimpleNamespace()
+        sahte.throw = lambda msg, exc=Exception: (_ for _ in ()).throw(exc(msg))
+
+        def sahte_get_all(doctype, filters=None, fields=None, **kw):
+            self.filtre = (doctype, filters)
+            return [types.SimpleNamespace(name=k) for k in self.bulunan]
+
+        def sahte_get_doc(*args):
+            self.cagrilar.append(args)
+            if len(args) == 1 and isinstance(args[0], dict):
+                belge = _SahteMdBelge(args[0])
+                self.olusturulan.append(belge)
+                return belge
+            return types.SimpleNamespace(name=args[1])
+
+        sahte.get_all = sahte_get_all
+        sahte.get_doc = sahte_get_doc
+        api.frappe = sahte
+
+    def tearDown(self):
+        api.frappe = self._eski
+
+    def test_mevcut_belge_bulunur_insert_yok(self):
+        self.bulunan = ["MDA-2026-0134"]
+        self.assertEqual(api._donem_belgesi(None, "2026-10-01", "2026-10-31"),
+                         "MDA-2026-0134")
+        self.assertEqual(self.olusturulan, [], "mevcut belge varken yazma YOK")
+        self.assertEqual(self.filtre, ("Maliyet Dagitim",
+                                       {"period_key": DONEM_ANAHTARI}))
+
+    def test_yoksa_olusturur_insert_isareti(self):
+        ad = api._donem_belgesi(None, "2026-10-01", "2026-10-31")
+        self.assertEqual(len(self.olusturulan), 1)
+        belge = self.olusturulan[0]
+        self.assertEqual(belge._eklenen, 1)              # insert işareti
+        self.assertEqual(ad, belge.name)
+        self.assertEqual(belge.get("doctype"), "Maliyet Dagitim")
+        self.assertEqual(belge.get("company"), api.VARSAYILAN_COMPANY)
+        self.assertEqual(belge.get("period_from"), "2026-10-01")
+        self.assertEqual(belge.get("period_to"), "2026-10-31")
+        self.assertEqual(belge.get("note"),
+                         "Maliyet dağıtımı 2026-10-01..2026-10-31")
+        self.assertEqual(belge.docstatus, 0)
+
+    def test_name_verilirse_o_belge(self):
+        self.assertEqual(api._donem_belgesi("MDA-2026-0134"), "MDA-2026-0134")
+        self.assertIn(("Maliyet Dagitim", "MDA-2026-0134"), self.cagrilar)
+        self.assertEqual(self.olusturulan, [])
+
+    def test_name_ve_tarih_yoksa_throw(self):
+        with self.assertRaises(Exception):
+            api._donem_belgesi()
+        self.assertEqual(self.olusturulan, [])
+
+
+class TestImzalarVeIzinEslemesi(unittest.TestCase):
+    """İmzalar geriye uyumlu (name ilk parametre) + 3 uç aynı yetkileri korur."""
+
+    def test_imzalar_geriye_uyumlu(self):
+        kaynak = _kaynak()
+        for imza in (
+                "def _donem_belgesi(name=None, from_date=None, to_date=None)",
+                "def create_snapshot(name=None, from_date=None, to_date=None, "
+                "haric=None)",
+                "def create_lcv(name=None, from_date=None, to_date=None, "
+                "onay_direct=0)",
+                "def transfer_720(name=None, from_date=None, to_date=None, "
+                "onay_770=False)"):
+            self.assertIn(imza, kaynak)
+
+    def test_uc_uclarda_izin_eslemesi_korunur(self):
+        self.assertEqual(IZIN_ESLEME["transfer_720"],
+                         [("Journal Entry", "submit"),
+                          ("Maliyet Dagitim", "write")])
+        self.assertEqual(IZIN_ESLEME["create_snapshot"],
+                         [("Maliyet Dagitim", "write")])
+        self.assertEqual(IZIN_ESLEME["create_lcv"],
+                         [("Maliyet Dagitim", "write"),
+                          ("Landed Cost Voucher", "create"),
+                          ("Landed Cost Voucher", "submit")])
+
+
+class TestJsBaglantilari(unittest.TestCase):
+    """JS kaynak denetimi: transfer_720 + create_lcv bağlı, onay_direct gider."""
+
+    def _js(self):
+        with open(JS_YOLU, encoding="utf-8") as f:
+            return f.read()
+
+    def _html(self):
+        with open(HTML_YOLU, encoding="utf-8") as f:
+            return f.read()
+
+    def test_uc_baglantilari_artik_bagli(self):
+        js = self._js()
+        self.assertIn('aktar_720: API + "transfer_720"', js)
+        self.assertIn('lcv_olustur: API + "create_lcv"', js)
+
+    def test_lcv_iki_adimli_snapshot_sonrasi_create_lcv(self):
+        js = self._js()
+        self.assertIn('method: API + "create_snapshot"', js)
+        self.assertLess(js.index('"create_snapshot"'),
+                        js.index("UCL.lcv_olustur"),
+                        "1. adım snapshot, 2. adım create_lcv olmalı")
+
+    def test_onay_direct_gonderiliyor(self):
+        self.assertIn("onay_direct", self._js())
+
+    def test_720_buton_metin_ve_pasif_ipuclari(self):
+        """Tek düğme, üç kapı durumu: yoksa kur, taslak varsa onayla, varsa kontrol et."""
+        js = self._js()
+        self.assertIn("720 aktarıldı (kontrol et)", js)
+        self.assertIn("720'yi aktar (fiş yok — kur)", js)          # MISSING
+        self.assertIn("720'yi aktar (taslağı onayla)", js)          # DRAFT_ONLY
+        # Düğme hiçbir durumda kalıcı pasif değil: aktarımı yapan düğme budur.
+        self.assertNotIn('$btn720.prop("disabled", true).text', js)
+
+    def test_degisiklik_yok_ve_je_aktarildi_gosterimi(self):
+        js = self._js()
+        self.assertIn('"degisiklik_yok"', js)
+        self.assertIn('"je_aktarildi"', js)
+
+    def test_html_md_lcv_durum_alani_var(self):
+        self.assertIn('id="md-lcv-durum"', self._html())
+        self.assertIn("md-lcv-durum", self._js())
 
 
 if __name__ == "__main__":

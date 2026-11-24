@@ -748,8 +748,13 @@ def _degisiklik_kontrol(je, satirlar, fis_no):
 
 
 @frappe.whitelist()
-def transfer_720(name, onay_770=False):
+def transfer_720(name=None, from_date=None, to_date=None, onay_770=False):
     """720 kaynak fişini KONTROL EDER / aktarir — 'yoksa yaz, varsa degisiklik kontrolu'.
+
+    GÖREV (Desk Page zinciri): name'siz (from_date + to_date) çağrı da
+    çalışır — donem belgesi _donem_belgesi ile BULUNUR ya da taslak olarak
+    oluşturulur (dönem kilidi içinde). name ilk parametre olarak kalır
+    (geriye uyumlu).
 
     KULLANICI KARARI (24.11.2026, Selçuk ÇALIŞKAN): (a) 720 kaynak fişi HER
     ZAMAN kontrol edilir — yoksa YAZILIR, varsa DEGISIKLIK KONTROLU yapilir;
@@ -779,13 +784,14 @@ def transfer_720(name, onay_770=False):
     """
     frappe.has_permission("Journal Entry", "submit", throw=True)
     frappe.has_permission("Maliyet Dagitim", "write", throw=True)
-    md = frappe.get_doc("Maliyet Dagitim", name)
-    ilk, son = str(md.period_from)[:10], str(md.period_to)[:10]
+    company, ilk, son = _donem_al(name, from_date, to_date)
+    _donem_kilidi(company, ilk, son)                 # Ö2: check-then-act kilidi
+    ad = _donem_belgesi(name, from_date, to_date)    # kilidi içinde bul-veya-oluştur
+    md = frappe.get_doc("Maliyet Dagitim", ad)
     pin = str(md.mikro_yevmiye_no) if md.mikro_yevmiye_no else None
-    _donem_kilidi(md.company, ilk, son)                 # Ö2: check-then-act kilidi
-    gate = je_kapisi.gate_state(md.company, ilk, son, pin)
+    gate = je_kapisi.gate_state(company, ilk, son, pin)
     kuru = os.environ.get("MALIYET_DRYRUN") == "1"
-    rapor = {"name": name, "dryrun": kuru, "islem": None, "durum": None,
+    rapor = {"name": ad, "dryrun": kuru, "islem": None, "durum": None,
              "gate": gate, "je": None, "je_docstatus": None, "gl_rows": 0,
              "mikro_fis_no": gate.get("mikro_fis_no")}
 
@@ -840,7 +846,7 @@ def transfer_720(name, onay_770=False):
     rapor["je"] = je.name
     rapor["je_docstatus"] = int(je.docstatus)
     rapor["gl_rows"] = gl
-    frappe.db.set_value("Maliyet Dagitim", name, {
+    frappe.db.set_value("Maliyet Dagitim", ad, {
         "je": rapor["je"], "je_docstatus": rapor["je_docstatus"],
         "gl_rows": gl, "mikro_yevmiye_no": rapor["mikro_fis_no"]})
     return rapor
@@ -852,8 +858,44 @@ def _donem_al(name, from_date, to_date):
         md = frappe.get_doc("Maliyet Dagitim", name)
         return md.company, str(md.period_from)[:10], str(md.period_to)[:10]
     if not (from_date and to_date):
-        frappe.throw("preview için name ya da from_date + to_date gerekir")
+        frappe.throw("name ya da from_date + to_date gerekir")
     return VARSAYILAN_COMPANY, str(from_date)[:10], str(to_date)[:10]
+
+
+def _donem_belgesi(name=None, from_date=None, to_date=None):
+    """Bul-veya-oluştur: donem icin Maliyet Dagitim BELGE ADINI dondurur.
+
+    name verilmisse o belge; degilse company + period_key ile mevcut kayit
+    aranir; yoksa YENI TASLAK olusturulur (docstatus 0, note = 'Maliyet
+    dağıtımı <ilk>..<son>', company = VARSAYILAN_COMPANY). Desk Page yalniz
+    tarihle calisir; transfer_720 / create_snapshot / create_lcv boylece
+    name'siz de zinciri tamamlar.
+
+    Donem kilidi (_donem_kilidi) ICINDE cagrilir — bul-veya-oluştur
+    check-then-act yarisi yalniz boyle kapanir (unique(period_key) cift
+    koruma). Buradaki tek yazma YENI TASLAK belge kaydidir; commit YOKTUR.
+    """
+    if name:
+        return str(frappe.get_doc("Maliyet Dagitim", name).name)
+    if not (from_date and to_date):
+        frappe.throw("name ya da from_date + to_date gerekir")
+    ilk, son = str(from_date)[:10], str(to_date)[:10]
+    anahtar = "%s|%s|%s" % (VARSAYILAN_COMPANY, ilk, son)
+    mevcut = frappe.get_all(
+        "Maliyet Dagitim", filters={"period_key": anahtar},
+        fields=["name"], limit_page_length=1)
+    if mevcut:
+        return str(mevcut[0].name)
+    md = frappe.get_doc({
+        "doctype": "Maliyet Dagitim",
+        "company": VARSAYILAN_COMPANY,
+        "period_from": ilk,
+        "period_to": son,
+        "note": "Maliyet dağıtımı %s..%s" % (ilk, son),
+        "docstatus": 0,
+    })
+    md.insert(ignore_permissions=True)
+    return str(md.name)
 
 
 def _onizleme_hesapla(company, ilk, son, pool_730_duzeltme=Decimal("0.00"),
@@ -987,28 +1029,41 @@ def preview(name=None, from_date=None, to_date=None, dahil_et=None, haric=None):
 # ------------------------------------- Faz 5.1: snapshot + LCV taslagi ince uclar
 
 @frappe.whitelist()
-def create_snapshot(name):
+def create_snapshot(name=None, from_date=None, to_date=None, haric=None):
     """Maliyet Dagitim snapshot'i — Task 5.1-A (ince uc, agirlik lcv_olustur'da).
+
+    GÖREV (Desk Page zinciri): name'siz çağrı çalışır — belge
+    _donem_belgesi ile BULUNUR ya da taslak olarak OLUŞTURULUR (dönem
+    kilidi içinde). haric = GÖREV B satır listesi (stock_entry_item),
+    snapshot_yaz'a aynen geçer. name ilk parametre (geriye uyumlu).
 
     Yetki: Maliyet Dagitim / write (throw). Kapı (Task 3.3): 720 kaynak fisi
     aktarilmadan dagitim/snapshot yapilamaz. MALIYET_DRYRUN=1 iken HIC yazma
     yapilmaz; dogrulama raporu doner. Commit cagrisi YOKTUR.
     """
     frappe.has_permission("Maliyet Dagitim", "write", throw=True)
-    md = frappe.get_doc("Maliyet Dagitim", name)
-    _donem_kilidi(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
-    _cakisma_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10],
-                     haric_name=name)                 # ortak cakisma blokaji
-    _kapi_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
+    company, ilk, son = _donem_al(name, from_date, to_date)
+    _donem_kilidi(company, ilk, son)
+    ad = _donem_belgesi(name, from_date, to_date)    # kilidi içinde bul-veya-oluştur
+    md = frappe.get_doc("Maliyet Dagitim", ad)
+    _cakisma_zorunlu(company, ilk, son, haric_name=ad)   # ortak cakisma blokaji
+    _kapi_zorunlu(company, ilk, son)
     _repost_engeli(md)                        # Task 5.4: kuyruk kapaliyken yeni dagitim YOK
     from yls_sayim.yelsoft_sym import lcv_olustur
     return lcv_olustur.snapshot_yaz(
-        name, dryrun=os.environ.get("MALIYET_DRYRUN") == "1")
+        ad, dryrun=os.environ.get("MALIYET_DRYRUN") == "1", haric=haric)
 
 
 @frappe.whitelist()
-def create_lcv(name, onay_direct=0):
+def create_lcv(name=None, from_date=None, to_date=None, onay_direct=0):
     """Landed Cost Voucher TASLAGI — Task 5.1-B; onay_direct=1 → ONAY (Task 5.2).
+
+    GÖREV (Desk Page zinciri): name'siz çağrı çalışır — belge
+    _donem_belgesi ile BULUNUR ya da taslak olarak OLUŞTURULUR (dönem
+    kilidi içinde). Belgede `kalem` YOKSA throw
+    ('Kalem satırı yok; LCV taslağı için önce snapshot alınmalı') —
+    OTOMATİK SNAPSHOT ATILMAZ (önce create_snapshot adımı). name ilk
+    parametre (geriye uyumlu).
 
     onay_direct=0 (varsayilan): yalniz taslak (docstatus 0, submit YOK) —
     Task 5.1-B davranisi aynen korunur.
@@ -1038,24 +1093,29 @@ def create_lcv(name, onay_direct=0):
             frappe.throw(
                 "Doğrudan onay (onay_direct=1) için ikinci rol gerekli: %s; "
                 "sayfa onay kutusu güvenlik aracı değildir" % ONAY_ROLU)
-    md = frappe.get_doc("Maliyet Dagitim", name)
-    _donem_kilidi(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
-    _cakisma_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10],
-                     haric_name=name)                 # ortak cakisma blokaji
-    _kapi_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
+    company, ilk, son = _donem_al(name, from_date, to_date)
+    _donem_kilidi(company, ilk, son)
+    ad = _donem_belgesi(name, from_date, to_date)    # kilidi içinde bul-veya-oluştur
+    md = frappe.get_doc("Maliyet Dagitim", ad)
+    _cakisma_zorunlu(company, ilk, son, haric_name=ad)   # ortak cakisma blokaji
+    _kapi_zorunlu(company, ilk, son)
     _repost_engeli(md)                        # Task 5.4: kuyruk kapaliyken onay YOK
+    if not (md.get("kalem") or []):
+        frappe.throw("Kalem satırı yok; LCV taslağı için önce snapshot alınmalı")
     kuru = os.environ.get("MALIYET_DRYRUN") == "1"
     from yls_sayim.yelsoft_sym import lcv_olustur
     if not onay:
-        return lcv_olustur.lcv_taslak(name, dryrun=kuru)
+        return lcv_olustur.lcv_taslak(ad, dryrun=kuru)
 
-    rapor = {"name": name, "dryrun": kuru, "onay": True, "islem": None,
-             "lcv": md.get("lcv"), "dogrulama": None, "repost": None}
+    rapor = {"name": ad, "dryrun": kuru, "onay": True, "islem": None,
+             "lcv": md.get("lcv"), "status": md.get("status"), "docstatus": 0,
+             "dogrulama": None, "repost": None}
     if not md.get("lcv"):
-        taslak = lcv_olustur.lcv_taslak(name, dryrun=kuru)
+        taslak = lcv_olustur.lcv_taslak(ad, dryrun=kuru)
         rapor["taslak"] = taslak.get("islem")
         rapor["lcv"] = taslak.get("lcv") or md.get("lcv")
-    rapor["dogrulama"] = _onay_dogrula(name, md)   # uc assertion — throw
+        rapor["status"] = taslak.get("status") or rapor["status"]
+    rapor["dogrulama"] = _onay_dogrula(ad, md)   # uc assertion — throw
     if kuru:
         rapor["islem"] = "onay_dryrun_submit_yok"
         return rapor
@@ -1064,7 +1124,9 @@ def create_lcv(name, onay_direct=0):
         lcv.submit()
     rapor["islem"] = "lcv_onaylandi"
     rapor["lcv"] = lcv.name
-    rapor["repost"] = repost_takip(name)          # Task 5.4: kuyruk toplama
+    rapor["docstatus"] = int(lcv.docstatus or 0)
+    rapor["repost"] = repost_takip(ad)          # Task 5.4: kuyruk toplama
+    rapor["status"] = (rapor["repost"] or {}).get("status") or "Submitted"
     return rapor
 
 

@@ -794,6 +794,23 @@ class TestTransfer720(Temel):
         self.assertEqual(rapor["islem"], "yeni_je_kuruldu_onaylandi")
         self.assertEqual(len(self.frappe.kayit["kurulan"]), 1)
 
+    # -- GÖREV: bul-veya-oluştur — name'siz (yalnız tarihle) çağri -------------
+    def test_transfer_720_namesiz_tarihle_calisir(self):
+        """Desk Page yalnız tarihle çağırır; belge _donem_belgesi ile bulunur."""
+        self.frappe.tablolar.setdefault("Maliyet Dagitim", []).append(
+            types.SimpleNamespace(
+                name="MDA-2026-0001", company="Furisan Gıda Sanayi",
+                period_from="2026-10-01", period_to="2026-10-31",
+                period_key=KILIT_DEGERI[0], docstatus=0))
+        self.frappe.md.mikro_yevmiye_no = 39
+        self._gl_sahte("ACC-JV-2026-00020", 4)
+        rapor = api.transfer_720(from_date="2026-10-01", to_date="2026-10-31")
+        self.assertEqual(rapor["name"], "MDA-2026-0001")
+        self.assertEqual(rapor["islem"], "yeni_je_kuruldu_onaylandi")
+        self.assertEqual(rapor["durum"], "je_aktarildi")
+        yazilan = self.frappe.kayit["set_value"][0]
+        self.assertEqual(yazilan[:2], ("Maliyet Dagitim", "MDA-2026-0001"))
+
 
 class TestKapiVePreview(Temel):
     """Task 3.3: kapı -> dağıtım geçiş kuralı + preview (belge yazmaz)."""

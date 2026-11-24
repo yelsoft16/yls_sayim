@@ -83,6 +83,7 @@ class SahteBelge:
         self.__dict__["_alanlar"] = dict(veri or {})
         self.__dict__["_setler"] = []
         self.__dict__["_kaydedilen"] = 0
+        self.__dict__["_eklenen"] = 0
         self.__dict__["_onaylanan"] = 0
         self.__dict__["docstatus"] = 0
         if "name" not in self._alanlar:
@@ -96,6 +97,12 @@ class SahteBelge:
     def set(self, anahtar, deger):
         self._alanlar[anahtar] = deger
         self._setler.append(anahtar)
+
+    def insert(self, ignore_permissions=False):
+        """Yeni belge kaydı (bul-veya-oluştur) — insert işareti sayar."""
+        self.__dict__["_eklenen"] += 1
+        self.__dict__["docstatus"] = 0
+        return self
 
     def save(self):
         self.__dict__["_kaydedilen"] += 1
@@ -132,6 +139,15 @@ def _eslesir(kayit, filtreler):
             elif op == "<":
                 if deger is None or not (deger < hedef):
                     return False
+            elif op == "<=":
+                if deger is None or not (deger <= hedef):
+                    return False
+            elif op == ">":
+                if deger is None or not (deger > hedef):
+                    return False
+            elif op == ">=":
+                if deger is None or not (deger >= hedef):
+                    return False
             else:
                 raise ValueError("sahte filtre op: %r" % op)
         elif str(deger) != str(kosul):
@@ -165,6 +181,7 @@ def sahte_frappe_kur():
         if len(args) == 1 and isinstance(args[0], dict):
             belge = SahteBelge(args[0])
             sahte.olusturulan.append(belge)
+            sahte.belgeler[belge.name] = belge   # sonraki get_doc(doctype, ad)
             return belge
         doctype, ad = args
         return sahte.belgeler[ad]
@@ -815,6 +832,8 @@ class TestApiUclari(Kurulum):
     def test_donem_kilidi_snapshot_ve_lcv_ucsunda_alinir(self):
         lcv_olustur.snapshot_yaz = lambda *a, **k: {"dryrun": False}
         lcv_olustur.lcv_taslak = lambda *a, **k: {"dryrun": False}
+        self.md.set("kalem", [{"pay_720": "1.00", "pay_730": "1.00"}])
+        # ^ kalem yoksa create_lcv throw (GÖREV: otomatik snapshot ATMA)
         api.create_snapshot("MDA-2026-0001")
         api.create_lcv("MDA-2026-0001")
         kilitler = [c for c in self.sahte.kayit["sql"] if "period_key" in c[0]]
@@ -833,6 +852,90 @@ class TestApiUclari(Kurulum):
             api.create_lcv("MDA-2026-0001")
         self.assertIn("Aynı dönem için başka bir işlem sürüyor", str(y.exception))
         self.assertEqual(cagrilar, [], "kilit yoksa LCV yazılmaz")
+
+
+# ------------------------------------------- GÖREV: bul-veya-oluştur (name'siz)
+
+MD_KEY = "Furisan Gıda Sanayi|2026-10-01|2026-10-31"
+
+
+class TestDonemBelgesiUclari(Kurulum):
+    """create_snapshot / create_lcv name'siz çalışır; belge yoksa oluşur.
+
+    Desk Page yalnız tarihle çalışır; uçlar _donem_belgesi ile belgeyi
+    bulur ya da oluşturur. create_lcv'de kalem yoksa throw + OTOMATİK
+    SNAPSHOT YOK.
+    """
+
+    def _md_satiri_ekle(self):
+        """get_all ile bulunan mevcut Maliyet Dagitim satırı (Ekim 2026)."""
+        self.sahte.tablolar.setdefault("Maliyet Dagitim", []).append(
+            types.SimpleNamespace(
+                name="MDA-2026-0001", company="Furisan Gıda Sanayi",
+                period_from="2026-10-01", period_to="2026-10-31",
+                period_key=MD_KEY, status="Draft", lcv=None, docstatus=0))
+
+    def test_create_snapshot_namesiz_belge_bulunur(self):
+        self._md_satiri_ekle()
+        cagrilar = []
+        lcv_olustur.snapshot_yaz = (
+            lambda ad, **kw: cagrilar.append(ad) or {"dryrun": False})
+        api.create_snapshot(from_date="2026-10-01", to_date="2026-10-31")
+        self.assertEqual(cagrilar, ["MDA-2026-0001"])
+        self.assertEqual(self.sahte.olusturulan, [], "mevcut belge varken yazma YOK")
+
+    def test_create_snapshot_namesiz_belge_yoksa_olusturur(self):
+        cagrilar = []
+        lcv_olustur.snapshot_yaz = (
+            lambda ad, **kw: cagrilar.append(ad) or {"dryrun": False})
+        api.create_snapshot(from_date="2026-10-01", to_date="2026-10-31")
+        self.assertEqual(len(self.sahte.olusturulan), 1)
+        belge = self.sahte.olusturulan[0]
+        self.assertEqual(belge._eklenen, 1)                  # insert işareti
+        self.assertEqual(cagrilar, [belge.name])
+        self.assertEqual(belge.get("note"),
+                         "Maliyet dağıtımı 2026-10-01..2026-10-31")
+        self.assertEqual(belge.get("company"), "Furisan Gıda Sanayi")
+        self.assertEqual(belge.docstatus, 0)
+
+    def test_create_snapshot_haric_parametresi_gecer(self):
+        self._md_satiri_ekle()
+        cagrilar = []
+        lcv_olustur.snapshot_yaz = (
+            lambda ad, **kw: cagrilar.append((ad, kw)) or {"dryrun": False})
+        api.create_snapshot(from_date="2026-10-01", to_date="2026-10-31",
+                            haric=["aaa111"])
+        self.assertEqual(cagrilar[0][0], "MDA-2026-0001")
+        self.assertEqual(cagrilar[0][1].get("haric"), ["aaa111"])
+
+    def test_create_lcv_namesiz_belge_bulunur(self):
+        self._md_satiri_ekle()
+        self.snapshotted_md()                                # kalem dolu
+        cagrilar = []
+        lcv_olustur.lcv_taslak = (
+            lambda ad, **kw: cagrilar.append(ad)
+            or {"islem": "lcv_taslak_yazildi", "lcv": "MAT-LCV-2026-00009",
+                "status": "LCV Draft"})
+        api.create_lcv(from_date="2026-10-01", to_date="2026-10-31")
+        self.assertEqual(cagrilar, ["MDA-2026-0001"])
+
+    def test_create_lcv_kalem_yoksa_throw_otomatik_snapshot_yok(self):
+        self._md_satiri_ekle()
+        snapshotlar, taslaklar = [], []
+        lcv_olustur.snapshot_yaz = lambda *a, **k: snapshotlar.append(a)
+        lcv_olustur.lcv_taslak = lambda *a, **k: taslaklar.append(a)
+        with self.assertRaises(Exception) as y:
+            api.create_lcv(from_date="2026-10-01", to_date="2026-10-31")
+        self.assertIn("Kalem satırı yok; LCV taslağı için önce snapshot alınmalı",
+                      str(y.exception))
+        self.assertEqual(snapshotlar, [], "otomatik snapshot ATMA")
+        self.assertEqual(taslaklar, [], "kalem yokken LCV taslağı YOK")
+
+    def test_create_lcv_name_ile_de_kalem_yoksa_throw(self):
+        lcv_olustur.lcv_taslak = lambda *a, **k: self.fail("lcv_taslak çağrılmamalı")
+        with self.assertRaises(Exception) as y:
+            api.create_lcv("MDA-2026-0001")                  # kalem: [] (fixture)
+        self.assertIn("Kalem satırı yok", str(y.exception))
 
 
 if __name__ == "__main__":

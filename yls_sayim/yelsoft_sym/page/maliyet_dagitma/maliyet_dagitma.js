@@ -1,6 +1,7 @@
 // YLS Sayim - Maliyet Dagitma Desk Page (Faz 6)
-// Yalniz okuma uclari cagirir (get_source / get_production_entries / preview);
-// sayfa acilisinda tarih araligi disinda istek atmaz. Yazma uclari bu turda pasif.
+// Okuma uclari: get_source / get_production_entries / preview / kapi_durumu;
+// yazma uclari: transfer_720 / create_snapshot / create_lcv (yetki SUNUCUDADIR,
+// sayfa karar vermez). Sayfa acilisinda tarih araligi disinda istek atmaz.
 frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	var page = frappe.ui.make_app_page({
 		parent: wrapper,
@@ -11,16 +12,11 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	// Canli okuma uclari (suni taraf: maliyet_dagitma_api.py)
 	var API = "yls_sayim.yelsoft_sym.maliyet_dagitma_api.";
 
-	// Yazma uclari sunucuda HAZIR (transfer_720 / create_lcv) ama bilincli olarak
-	// PASIF baglandi: canli onay/acik kararlar #15/#16 kapanmadan dugmeler acilmaz.
+	// Yazma uclari — bagli; cagri yetkisi SUNUCUDADIR (Task 7.1 izin
+	// kontrolleri uclarda), sayfa yalniz UX icin pasiflesme yapar.
 	var UCL = {
-		aktar_720: null, // API + "transfer_720" — sunucuda hazir, bilincli pasif (acik kararlar #15/#16)
-		lcv_olustur: null // API + "create_lcv" — sunucuda hazir, bilincli pasif (acik kararlar #15/#16)
-	};
-
-	var IPUCLU = {
-		aktar_720: "Açık kararlar #15/#16 nedeniyle sunucuda fail-closed; 720 aktarımı bu ortamda yapılamaz.",
-		lcv_olustur: "Önce önizleme + snapshot gerekli; LCV ucu bilinçli olarak pasif (açık kararlar #15/#16)."
+		aktar_720: API + "transfer_720",
+		lcv_olustur: API + "create_lcv"
 	};
 
 	// HTML sablonu (frappe.templates["maliyet_dagitma"])
@@ -56,6 +52,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	var $dogrudan = page.body.find("#md-dogrudan");
 	var $btnLcv = page.body.find("#md-btn-lcv");
 	var $lcvLink = page.body.find("#md-lcv-link");
+	var $lcvDurum = page.body.find("#md-lcv-durum");
 	var $repost = page.body.find("#md-repost");
 
 	// ---- Tarih varsayilanlari: icinde bulunulan ayin 1 ve son gunu ----
@@ -182,6 +179,20 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 						" — önce 720'nin ERPNext'e aktarılması gerekir; bu yüzden Önizleme hata verir.";
 				}
 				$kapiDurum.html('<div class="md-gosterge ' + sinif + '">' + metin + "</div>");
+				// "720'yi aktar" düğmesi: MISSING / DRAFT_ONLY iken AKTİF (aktarımı
+				// yapan düğme budur); TRANSFERRED iken de aktif ama anlamı
+				// "kontrol et" olur (sunucu yalnız değişiklik kontrolü yapar).
+				// Çağrı yetkisi her durumda SUNUCUDADIR.
+				if (d.durum === "TRANSFERRED") {
+					$btn720.prop("disabled", false).text("720 aktarıldı (kontrol et)")
+						.attr("title", "Tıklayınca Mikro fişi ile ERPNext JE'si karşılaştırılır; fark varsa durur.");
+				} else if (d.durum === "DRAFT_ONLY") {
+					$btn720.prop("disabled", false).text("720'yi aktar (taslağı onayla)")
+						.attr("title", "Taslak JE var; Mikro fişi ile satır satır karşılaştırılıp eşitse submit edilir.");
+				} else {
+					$btn720.prop("disabled", false).text("720'yi aktar (fiş yok — kur)")
+						.attr("title", "Mikro fişi tam aynası olarak JE kurulup submit edilir (770 dahil).");
+				}
 			},
 			error: function (err) {
 				$kapiDurum.html('<div class="md-gosterge md-gosterge-kirmizi">720 kapı durumu okunamadı: ' +
@@ -532,38 +543,108 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 		$onizlemeToplamPay.text(satirlar.length ? para(tPay) : "—");
 	}
 
-	// ---- 4) 720 kaynak fisi kapisi: "720 yi aktar" (bu turda pasif) ----
+	// ---- 4) 720 kaynak fisi: "720'yi aktar" ----
+	// Uc durum, tek dugme (kullanici karari 24.11.2026: "yoksa yaz, varsa
+	// degisiklik kontrolu yap"). Buton etiketi kapiSorgula() icinde guncellenir;
+	// yetki ve karar SUNUCUDADIR (transfer_720).
 	$btn720.text("720'yi aktar");
-	if (UCL.aktar_720) {
-		// kapi durumuna (TRANSFERRED / DRAFT_ONLY / MISSING) gore pasiflesme Faz 3te baglanacak
-		$btn720.prop("disabled", false);
-	} else {
-		$btn720.prop("disabled", true).attr("title", IPUCLU.aktar_720);
-	}
-
-	// ---- 5) Dogrudan onayla (varsayilan KAPALI) + LCV olustur (bu turda pasif) ----
-	$dogrudan.prop("checked", false);
-	if (UCL.lcv_olustur) {
-		$btnLcv.prop("disabled", false);
-		$btnLcv.on("click", function () {
-			frappe.call({
-				method: UCL.lcv_olustur,
-				args: {
-					from_date: $from.val(),
-					to_date: $to.val(),
-					direct_submit: $dogrudan.is(":checked") ? 1 : 0
-				},
-				callback: function (r) {
-					var m = r.message || {};
-					$lcvLink.html(m.name
-						? '<a href="/app/landed-cost-voucher/' + encodeURIComponent(m.name) + '">' + esc(m.name) + '</a>'
-						: "—");
-					repostBaz(m.repost || []);
+	$btn720.on("click", function () {
+		$btn720.prop("disabled", true);
+		frappe.call({
+			method: UCL.aktar_720,
+			args: { from_date: $from.val(), to_date: $to.val() },
+			callback: function (r) {
+				var m = r.message || {};
+				var metin;
+				if (m.durum === "degisiklik_yok") {
+					metin = "değişiklik yok";
+				} else if (m.durum === "je_aktarildi") {
+					metin = "JE kuruldu: " + esc(m.je);
+				} else {
+					metin = esc(m.durum || "—") + (m.je ? " (" + esc(m.je) + ")" : "");
 				}
-			});
+				$kapiDurum.html('<div class="md-gosterge md-gosterge-notr">' + metin + "</div>");
+				$btn720.prop("disabled", false);
+			},
+			error: function (err) {
+				$btn720.prop("disabled", false);
+				frappe.msgprint({
+					title: "720 aktarımı yapılamadı",
+					indicator: "red",
+					message: esc(hataMesaji(err))
+				});
+			}
 		});
-	} else {
-		$btnLcv.prop("disabled", true).attr("title", IPUCLU.lcv_olustur);
+	});
+
+	// ---- 5) Dogrudan onayla (varsayilan KAPALI) + LCV olustur (IKI ADIMLI) ----
+	// Adim 1: create_snapshot (hariç listesi varsa haric parametresi ile).
+	// Adim 2: create_lcv — "Dogrudan onayla" işaretliyse onay_direct=1 gider
+	// (ikinci rol + submit izni SUNUCUDA kontrol edilir, hata mesaji aynen
+	// gosterilir). Herhangi bir adim hata verirse sunucu mesaji frappe.msgprint
+	// ile gosterilir ve ikinci adim DENENMEZ.
+	$dogrudan.prop("checked", false);
+	$btnLcv.prop("disabled", false);
+	$btnLcv.on("click", function () {
+		$btnLcv.prop("disabled", true);
+		var args = { from_date: $from.val(), to_date: $to.val() };
+		var h = haricListesi();
+		if (h) args.haric = h;
+		frappe.call({
+			method: API + "create_snapshot",
+			args: args,
+			callback: function (r) {
+				if (!r.message) {
+					$btnLcv.prop("disabled", false);
+					frappe.msgprint({
+						title: "LCV oluştur",
+						indicator: "red",
+						message: "Snapshot yanıtı boş döndü"
+					});
+					return;
+				}
+				lcvAdim2();
+			},
+			error: function (err) {
+				$btnLcv.prop("disabled", false);
+				frappe.msgprint({
+					title: "Snapshot alınamadı",
+					indicator: "red",
+					message: esc(hataMesaji(err))
+				});
+			}
+		});
+	});
+
+	function lcvAdim2() {
+		var args = { from_date: $from.val(), to_date: $to.val() };
+		if ($dogrudan.is(":checked")) args.onay_direct = 1;
+		frappe.call({
+			method: UCL.lcv_olustur,
+			args: args,
+			callback: function (r) {
+				$btnLcv.prop("disabled", false);
+				var m = r.message || {};
+				// LCV adı + docstatus; md-lcv-link -> /app/landed-cost-voucher/<ad>
+				$lcvLink.html(m.lcv ? baglanti("landed-cost-voucher", m.lcv) : "—");
+				// Durum metni: belge status + varsa lcv alanı (md-lcv-durum)
+				$lcvDurum.html(
+					"Belge: " + esc(m.status || "—") +
+					(m.lcv
+						? " | LCV: " + esc(m.lcv) + " (docstatus " +
+							esc(m.docstatus === null || m.docstatus === undefined ? 0 : m.docstatus) + ")"
+						: ""));
+				repostBaz((m.repost && m.repost.repost) || []);
+			},
+			error: function (err) {
+				$btnLcv.prop("disabled", false);
+				frappe.msgprint({
+					title: "LCV oluşturulamadı",
+					indicator: "red",
+					message: esc(hataMesaji(err))
+				});
+			}
+		});
 	}
 
 	// ---- 6) Repost durum paneli (bosken "—") ----
@@ -576,7 +657,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 		}
 		var html = "";
 		$.each(liste, function (_, r) {
-			html += "<div>" + esc(r.name || r.repost) + ": " + esc(r.status || "—") + "</div>";
+			html += "<div>" + esc(r.repost_entry || r.name || r.repost) + ": " + esc(r.status || "—") + "</div>";
 		});
 		$repost.html(html);
 	}
