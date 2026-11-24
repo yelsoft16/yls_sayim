@@ -552,18 +552,24 @@ def _donem_al(name, from_date, to_date):
     return "Furisan Gıda Sanayi", str(from_date)[:10], str(to_date)[:10]
 
 
-def _onizleme_hesapla(company, ilk, son):
+def _onizleme_hesapla(company, ilk, son, pool_730_duzeltme=Decimal("0.00"),
+                      kaynak=None, uretim=None):
     """KAPISIZ ic hesap (Task 3.3) — belge YAZMAZ, yalniz dagitim onizlemesi.
 
     get_source + get_production_entries ciktilari uzerinden 720 ve 730
     havuzlarini kg agirliklariyla AYRI AYRI dagitir (largest remainder,
     sum(pay) == havuz kuruş birebir). Kg katsayisi eksik/sorunlu satir
     varsa dagitim DURUR (frappe.throw, eksik liste mesajda gorunur) —
-    kural: eksik katsayida dagitim durur. Snapshot/satir yazimi sonraki
-    gorevde; bu fonksiyon yalniz hesap dondurur.
+    kural: eksik katsayida dagitim durur.
+
+    pool_730_duzeltme (ACIK KARAR #17, cift sayim 555.744,37) TEK noktadan
+    dusulur: havuz_730 = Mikro 730 neti - duzeltme; rapor 'pool_730'
+    duzeltilmis (dagitilan) degerdir, 'pool_730_ham' Mikro netini korur.
+    Varsayilan 0 = havuz oldugu gibi. kaynak/uretim onceden okunmus
+    ciktilar verilirse yeniden okunmaz (snapshot yazimi icin).
     """
-    kaynak = get_source(ilk, son)
-    uretim = get_production_entries(ilk, son)
+    kaynak = get_source(ilk, son) if kaynak is None else kaynak
+    uretim = get_production_entries(ilk, son) if uretim is None else uretim
     sorunlu = {}
     for s in (uretim.get("katsayi_eksik") or []) + (uretim.get("hatalar") or []):
         sorunlu[id(s)] = s
@@ -579,7 +585,9 @@ def _onizleme_hesapla(company, ilk, son):
 
     kgler = [s["kg"] for s in satirlar]
     havuz_720 = Decimal(kaynak["toplamlar"]["720"]["net"])
-    havuz_730 = Decimal(kaynak["toplamlar"]["730"]["net"])
+    havuz_730_ham = Decimal(kaynak["toplamlar"]["730"]["net"])
+    duzeltme = Decimal(str(pool_730_duzeltme))
+    havuz_730 = havuz_730_ham - duzeltme        # ACIK KARAR #17 tek noktasi
     pay_720 = allocate(havuz_720, kgler)
     pay_730 = allocate(havuz_730, kgler)
 
@@ -610,6 +618,8 @@ def _onizleme_hesapla(company, ilk, son):
             "kg_total": round(sum(kgler), KG_ONEDALIK),
             "pool_720": _para(havuz_720),
             "pool_730": _para(havuz_730),
+            "pool_730_ham": _para(havuz_730_ham),
+            "pool_730_duzeltme": _para(duzeltme),
             "pay_720_toplam": _toplam("pay_720"),
             "pay_730_toplam": _toplam("pay_730"),
             "pay_total_toplam": _toplam("pay_total"),
@@ -633,3 +643,39 @@ def preview(name=None, from_date=None, to_date=None):
     sonuc = _onizleme_hesapla(company, ilk, son)
     sonuc["kapi"] = gate
     return sonuc
+
+
+# ------------------------------------- Faz 5.1: snapshot + LCV taslagi ince uclar
+
+@frappe.whitelist()
+def create_snapshot(name):
+    """Maliyet Dagitim snapshot'i — Task 5.1-A (ince uc, agirlik lcv_olustur'da).
+
+    Yetki: Maliyet Dagitim / write (throw). Kapı (Task 3.3): 720 kaynak fisi
+    aktarilmadan dagitim/snapshot yapilamaz. MALIYET_DRYRUN=1 iken HIC yazma
+    yapilmaz; dogrulama raporu doner. Commit cagrisi YOKTUR.
+    """
+    frappe.has_permission("Maliyet Dagitim", "write", throw=True)
+    md = frappe.get_doc("Maliyet Dagitim", name)
+    _kapi_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
+    from yls_sayim.yelsoft_sym import lcv_olustur
+    return lcv_olustur.snapshot_yaz(
+        name, dryrun=os.environ.get("MALIYET_DRYRUN") == "1")
+
+
+@frappe.whitelist()
+def create_lcv(name):
+    """Landed Cost Voucher TASLAGI — Task 5.1-B (ince uc; submit YOK).
+
+    Yetki: Maliyet Dagitim / write VE Landed Cost Voucher / create (throw).
+    Kapı (Task 3.3) gecmeden dagitim yapilamaz. LCV docstatus 0 kaydedilir;
+    stok/GL degismez. MALIYET_DRYRUN=1 iken HIC yazma yapilmaz, dogrulama
+    raporu (kurulacak govde dahil) doner. Commit cagrisi YOKTUR.
+    """
+    frappe.has_permission("Maliyet Dagitim", "write", throw=True)
+    frappe.has_permission("Landed Cost Voucher", "create", throw=True)
+    md = frappe.get_doc("Maliyet Dagitim", name)
+    _kapi_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
+    from yls_sayim.yelsoft_sym import lcv_olustur
+    return lcv_olustur.lcv_taslak(
+        name, dryrun=os.environ.get("MALIYET_DRYRUN") == "1")
