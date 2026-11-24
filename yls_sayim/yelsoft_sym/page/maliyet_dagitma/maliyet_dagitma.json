@@ -1,0 +1,19 @@
+{
+ "doctype": "Page",
+ "page_name": "maliyet-dagitma",
+ "name": "maliyet-dagitma",
+ "module": "Yelsoft SYM",
+ "title": "Maliyet Dağıtma",
+ "icon": "money-bill",
+ "content": [
+  {
+   "label": "Maliyet Dağıtma"
+  }
+ ],
+ "roles": [
+  {"role": "System Manager"},
+  {"role": "Stock Manager"},
+  {"role": "Maliyet Dağıtıcı"}
+ ],
+ "standard": "Yes"
+}

@@ -23,13 +23,14 @@ Degismez kurallar (plan §1.5):
 - Tutarlar kurus hassasiyetinde 2 ondalikli METIN ("2556842.54") doner;
   kg degerleri 3 ondalikli sayi (kg_havuzu.to_kg).
 """
+import os
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
 
-from yls_sayim.yelsoft_sym import mikro_okuma
-from yls_sayim.yelsoft_sym.kg_havuzu import to_kg
+from yls_sayim.yelsoft_sym import je_kapisi, mikro_okuma
+from yls_sayim.yelsoft_sym.kg_havuzu import allocate, to_kg
 
 # Kapsam: yalniz 720 (iscilik) ve 730 (genel uretim). 770 ve digerleri
 # (790, 153, ...) bu iki onek disinda oldugu icin sert dislanir.
@@ -354,3 +355,281 @@ def get_production_entries(from_date, to_date):
         "haric_fis_sayisi": _haric_fis_sayisi(ilk, son),
         "haric_satir_sayisi": _haric_satir_sayisi(secilen_fisler),
     }
+
+
+# ------------------------------------------- Faz 3: 720 kapisi, aktarim, onizleme
+
+def _kapi_zorunlu(company, from_date, to_date):
+    """Kapi -> dagitim gecis kurali (Task 3.3) — preview ve create_lcv ORTAK yardimcisi.
+
+    gate_state != 'TRANSFERRED' ise '720 kaynak fişi ERPNext'e aktarılmadan
+    dağıtım yapılamaz' hatasiyla durur. Kapali kapiyla dagitim BASLAMAZ.
+    """
+    gate = je_kapisi.gate_state(company, from_date, to_date)
+    if gate["durum"] != "TRANSFERRED":
+        frappe.throw("720 kaynak fişi ERPNext'e aktarılmadan dağıtım yapılamaz")
+    return gate
+
+
+def _aciklama(firma, fis_no, ilk, son):
+    """user_remark kalibi: 'Mikro {firma} yevmiye {no} - {dönem}' (mukerrer kilidi de bu metin)."""
+    return f"Mikro {firma} yevmiye {fis_no} - {ilk}..{son}"
+
+
+def _kaynak_yevmiye(ilk, son, mikro_fis_no=None):
+    """720 kaynak yevmiyesinin TUM satirlari — dengeli JE icin, SALT-OKUNUR.
+
+    read_ledger tum rakam onekleriyle okur; 770 kapsam disi satirlar hic
+    katilmaz (okuma katmani kurali) — yevmiye dengesi bu yuzden ayrica
+    dogrulanir (_je_govdesi icinde). 720 satirlarinin yevmiye no'su hedef
+    fisi belirler; donemde birden cok 720 yevmiyesi varsa pin zorunludur.
+    Donus: (fis_no, [satir], firma).
+    """
+    ham = mikro_okuma.read_ledger(ilk, son, accounts=tuple("0123456789"))
+    satirlar = ham.get("satirlar") or []
+    firma = "+".join(ham.get("firma_kodlari") or []) or "MIKRO"
+    if mikro_fis_no is not None:
+        fis_no = str(mikro_fis_no)
+        secili = [s for s in satirlar if str(s["fis_yevmiye_no"]) == fis_no]
+        if not secili:
+            frappe.throw(f"Mikro yevmiye {fis_no} bu dönemde bulunamadı ({ilk}..{son})")
+        return fis_no, secili, firma
+    hedefler = sorted({str(s["fis_yevmiye_no"]) for s in satirlar
+                       if str(s["fis_hesap_kod"]).startswith("720")})
+    if not hedefler:
+        frappe.throw(f"Dönemde 720 kaynak yevmiyesi yok ({ilk}..{son}); aktarılacak fiş bulunamadı")
+    if len(hedefler) > 1:
+        frappe.throw("Dönemde birden çok 720 yevmiyesi var; "
+                     "Maliyet Dagitim.mikro_yevmiye_no ile sabitleyin: " + ", ".join(hedefler))
+    return (hedefler[0],
+            [s for s in satirlar if str(s["fis_yevmiye_no"]) == hedefler[0]],
+            firma)
+
+
+def _hesap_baglari(company, kodlar):
+    """Mikro hesap kodu -> ERPNext Account.name (Link) eslemesi (salt okunur)."""
+    kodlar = sorted({str(k) for k in kodlar})
+    kayitlar = frappe.get_all(
+        "Account",
+        filters={"company": company, "account_number": ["in", kodlar]},
+        fields=["name", "account_number"],
+        limit_page_length=0,
+    )
+    esleme = {str(k.account_number): k.name for k in kayitlar}
+    eksik = [k for k in kodlar if k not in esleme]
+    if eksik:
+        frappe.throw("ERPNext'te hesabı olmayan Mikro hesap kodları: " + ", ".join(eksik))
+    return esleme
+
+
+def _je_govdesi(company, ilk, son, fis_no, firma, satirlar):
+    """Mikro yevmiye satirlarindan Journal Entry kurulum sozlugu (YAZMA YOK).
+
+    Denklik (Σ borç = Σ alacak) burada dogrulanir; tutarsizsa throw
+    (ornek: 770 gibi kapsam disi kalan satirlar yevmiyeyi yamultursa
+    aktarim DURUR, yamuk JE kurulmaz).
+    """
+    borc = sum((s["borc"] for s in satirlar), Decimal("0.00"))
+    alacak = sum((s["alacak"] for s in satirlar), Decimal("0.00"))
+    if borc != alacak:
+        frappe.throw(f"Mikro yevmiye {fis_no} dengesiz (borç {_para(borc)} ≠ "
+                     f"alacak {_para(alacak)}); aktarım durdu")
+    baglar = _hesap_baglari(company, (s["fis_hesap_kod"] for s in satirlar))
+    merkez = frappe.get_cached_value("Company", company, "cost_center")
+    hesap_satirlari = []
+    for s in sorted(satirlar, key=lambda x: (x.get("fis_satir_no") or 0)):
+        borc_s, alacak_s = float(s["borc"]), float(s["alacak"])
+        hesap_satirlari.append({
+            "account": baglar[str(s["fis_hesap_kod"])],
+            "debit": borc_s, "credit": alacak_s,
+            "debit_in_account_currency": borc_s,
+            "credit_in_account_currency": alacak_s,
+            "cost_center": merkez,
+        })
+    govde = {
+        "doctype": "Journal Entry",
+        "company": company,
+        "posting_date": son,
+        "party_not_required": 1,
+        "user_remark": _aciklama(firma, fis_no, ilk, son),
+        "accounts": hesap_satirlari,
+    }
+    if je_kapisi._ozel_alan_var():
+        govde[je_kapisi.MIKRO_NO_ALANI] = str(fis_no)
+    return govde
+
+
+def _mukerrer_kontrol(fis_no, aciklama):
+    """Ayni Mikro yevmiyesi icin ikinci JE olusmasin (custom alan + donem metni)."""
+    if je_kapisi._ozel_alan_var() and frappe.db.exists(
+            "Journal Entry",
+            {je_kapisi.MIKRO_NO_ALANI: str(fis_no), "docstatus": ["<", 2]}):
+        frappe.throw(f"Mikro yevmiye {fis_no} için Journal Entry zaten var "
+                     "(mükerrer aktarım engellendi)")
+    if frappe.db.exists("Journal Entry",
+                        {"user_remark": aciklama, "docstatus": ["<", 2]}):
+        frappe.throw(f"Aynı dönem için bu açıklama ile JE zaten var: {aciklama} "
+                     "(mükerrer aktarım engellendi)")
+
+
+@frappe.whitelist()
+def transfer_720(name):
+    """720 kaynak fisini ERPNext'e aktarir (Journal Entry kur/onayla) — Task 3.2.
+
+    - DRAFT_ONLY: mevcut taslak SAHIPLENIR ve onaylanir (yeni kayit kurulmaz).
+    - MISSING: Mikro yevmiye satirlarindan JE kurulur (party_not_required=1,
+      user_remark = 'Mikro {firma} yevmiye {no} - {dönem}') ve onaylanir.
+    - TRANSFERRED: hicbir sey yapilmaz, rapor doner (mukerrer koruma).
+    MALIYET_DRYRUN=1: HIC yazma yapilmaz; yalniz dogrulama raporu doner.
+    Yazma yalniz ERPNext'tedir (Journal Entry + Maliyet Dagitim alanlari);
+    Mikro'ya yazma YOKTUR, kalıcı commit cagrisi YOKTUR. GL satiri
+    dogrulanmadan aktarim "tamam" sayilmaz ve belgeye yazilmaz.
+    """
+    frappe.has_permission("Journal Entry", "submit", throw=True)
+    frappe.has_permission("Maliyet Dagitim", "write", throw=True)
+    md = frappe.get_doc("Maliyet Dagitim", name)
+    ilk, son = str(md.period_from)[:10], str(md.period_to)[:10]
+    pin = str(md.mikro_yevmiye_no) if md.mikro_yevmiye_no else None
+    gate = je_kapisi.gate_state(md.company, ilk, son, pin)
+    kuru = os.environ.get("MALIYET_DRYRUN") == "1"
+    rapor = {"name": name, "dryrun": kuru, "islem": None, "gate": gate,
+             "je": None, "je_docstatus": None, "gl_rows": 0,
+             "mikro_fis_no": gate.get("mikro_fis_no")}
+
+    if gate["durum"] == "TRANSFERRED":
+        rapor["islem"] = "zaten_aktarildi"
+        rapor["je"] = gate["aday_je"]
+        rapor["je_docstatus"] = gate["je_docstatus"]
+        rapor["gl_rows"] = gate["gl_rows"]
+        return rapor
+
+    if gate["durum"] == "DRAFT_ONLY":
+        je = frappe.get_doc("Journal Entry", gate["aday_je"])
+        rapor["je"] = je.name
+        if kuru:
+            rapor["islem"] = "taslak_onaylanacak_dryrun"
+            return rapor
+        if int(je.docstatus) == 0:
+            je.submit()
+        rapor["islem"] = "taslak_sahiplenip_onaylandi"
+    else:
+        fis_no, satirlar, firma = _kaynak_yevmiye(ilk, son, pin)
+        aciklama = _aciklama(firma, fis_no, ilk, son)
+        _mukerrer_kontrol(fis_no, aciklama)
+        govde = _je_govdesi(md.company, ilk, son, fis_no, firma, satirlar)
+        rapor["mikro_fis_no"] = str(fis_no)
+        rapor["user_remark"] = aciklama
+        rapor["je_satir_sayisi"] = len(govde["accounts"])
+        if kuru:
+            rapor["islem"] = "yeni_je_hazirlandi_onaylanmadi_dryrun"
+            return rapor
+        je = frappe.get_doc(govde)
+        je.save()
+        je.submit()
+        rapor["islem"] = "yeni_je_kuruldu_onaylandi"
+        rapor["je"] = je.name
+
+    gl = je_kapisi._gl_satir(rapor["je"])
+    if gl <= 0:
+        frappe.throw(f"Onay sonrası GL satırı oluşmadı: {rapor['je']} — "
+                     "aktarım tamam sayılmaz")
+    rapor["je"] = je.name
+    rapor["je_docstatus"] = int(je.docstatus)
+    rapor["gl_rows"] = gl
+    frappe.db.set_value("Maliyet Dagitim", name, {
+        "je": rapor["je"], "je_docstatus": rapor["je_docstatus"],
+        "gl_rows": gl, "mikro_yevmiye_no": rapor["mikro_fis_no"]})
+    return rapor
+
+
+def _donem_al(name, from_date, to_date):
+    """(company, ilk, son) — Maliyet Dagitim'den ya da dogrudan tarihlerden."""
+    if name:
+        md = frappe.get_doc("Maliyet Dagitim", name)
+        return md.company, str(md.period_from)[:10], str(md.period_to)[:10]
+    if not (from_date and to_date):
+        frappe.throw("preview için name ya da from_date + to_date gerekir")
+    return "Furisan Gıda Sanayi", str(from_date)[:10], str(to_date)[:10]
+
+
+def _onizleme_hesapla(company, ilk, son):
+    """KAPISIZ ic hesap (Task 3.3) — belge YAZMAZ, yalniz dagitim onizlemesi.
+
+    get_source + get_production_entries ciktilari uzerinden 720 ve 730
+    havuzlarini kg agirliklariyla AYRI AYRI dagitir (largest remainder,
+    sum(pay) == havuz kuruş birebir). Kg katsayisi eksik/sorunlu satir
+    varsa dagitim DURUR (frappe.throw, eksik liste mesajda gorunur) —
+    kural: eksik katsayida dagitim durur. Snapshot/satir yazimi sonraki
+    gorevde; bu fonksiyon yalniz hesap dondurur.
+    """
+    kaynak = get_source(ilk, son)
+    uretim = get_production_entries(ilk, son)
+    sorunlu = {}
+    for s in (uretim.get("katsayi_eksik") or []) + (uretim.get("hatalar") or []):
+        sorunlu[id(s)] = s
+    if sorunlu:
+        liste = "; ".join(
+            f"{s['stock_entry']}/{s['stock_entry_item']} {s['item_code']} "
+            f"({s['uom']} {s['stock_qty']}, katsayı {s['kg_katsayi']})"
+            for s in sorunlu.values())
+        frappe.throw("Kg katsayısı eksik/sorunlu satır var, dağıtım durur: " + liste)
+    satirlar = uretim.get("satirlar") or []
+    if not satirlar:
+        frappe.throw(f"Dağıtılacak üretim satırı yok ({ilk}..{son})")
+
+    kgler = [s["kg"] for s in satirlar]
+    havuz_720 = Decimal(kaynak["toplamlar"]["720"]["net"])
+    havuz_730 = Decimal(kaynak["toplamlar"]["730"]["net"])
+    pay_720 = allocate(havuz_720, kgler)
+    pay_730 = allocate(havuz_730, kgler)
+
+    kalemler = []
+    for s, p720, p730 in zip(satirlar, pay_720, pay_730):
+        a, b = _para(p720), _para(p730)
+        kalemler.append({
+            "stock_entry": s["stock_entry"],
+            "stock_entry_item": s["stock_entry_item"],
+            "item_code": s["item_code"],
+            "uom": s["uom"],
+            "stock_qty": s["stock_qty"],
+            "kg_katsayi": s["kg_katsayi"],
+            "kg": s["kg"],
+            "pay_720": a,
+            "pay_730": b,
+            "pay_total": _para(Decimal(a) + Decimal(b)),
+        })
+
+    def _toplam(alan):
+        return _para(sum((Decimal(k[alan]) for k in kalemler), Decimal("0.00")))
+
+    return {
+        "donem": {"company": company, "from_date": ilk, "to_date": son},
+        "kalemler": kalemler,
+        "ozet": {
+            "kalem_sayisi": len(kalemler),
+            "kg_total": round(sum(kgler), KG_ONEDALIK),
+            "pool_720": _para(havuz_720),
+            "pool_730": _para(havuz_730),
+            "pay_720_toplam": _toplam("pay_720"),
+            "pay_730_toplam": _toplam("pay_730"),
+            "pay_total_toplam": _toplam("pay_total"),
+        },
+    }
+
+
+@frappe.whitelist()
+def preview(name=None, from_date=None, to_date=None):
+    """Kapi + dagitim onizlemesi (Task 3.3) — HIC belge yazmaz.
+
+    Kapı kuralı (Task 3.3): gate_state != 'TRANSFERRED' ise
+    '720 kaynak fişi ERPNext'e aktarılmadan dağıtım yapılamaz' hatasi.
+    Kapi gecerse _onizleme_hesapla kalem satirlarini (stock_entry,
+    stock_entry_item, item_code, uom, stock_qty, kg_katsayi, kg, pay_720,
+    pay_730, pay_total) ve ozeti doner. Snapshot yazimi sonraki gorevde.
+    """
+    frappe.has_permission("Maliyet Dagitim", "read", throw=True)
+    company, ilk, son = _donem_al(name, from_date, to_date)
+    gate = _kapi_zorunlu(company, ilk, son)
+    sonuc = _onizleme_hesapla(company, ilk, son)
+    sonuc["kapi"] = gate
+    return sonuc

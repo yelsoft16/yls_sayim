@@ -1,0 +1,129 @@
+<style>
+.md-wrap { font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif; max-width: 1100px; margin: 0 auto; padding: 14px 18px; }
+.md-sec { margin-bottom: 24px; }
+.md-sec h3 { font-size: 13px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: .5px; margin: 0 0 10px; }
+.md-tarih { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
+.md-tarih label { display: block; font-size: 12px; color: #6b7280; margin-bottom: 4px; }
+.md-tarih input { padding: 7px 9px; border: 1px solid #d1d5db; border-radius: 4px; }
+.md-btn { padding: 8px 18px; border: 0; border-radius: 5px; background: #2563eb; color: #fff; font-size: 13px; cursor: pointer; }
+.md-btn:disabled { background: #9ca3af; cursor: not-allowed; }
+.md-havuzlar { display: flex; gap: 16px; flex-wrap: wrap; }
+.md-havuz { flex: 1 1 280px; border: 1px solid #e5e7eb; border-radius: 8px; background: #f9fafb; padding: 18px; }
+.md-havuz-baslik { font-size: 13px; color: #6b7280; font-weight: 600; }
+.md-havuz-tutar { font-size: 28px; font-weight: 700; margin: 8px 0 6px; }
+.md-havuz-detay { font-size: 12px; color: #6b7280; }
+.md-not { margin-top: 12px; padding: 8px 12px; border-radius: 4px; background: #fef3c7; color: #92400e; font-size: 12px; }
+.md-meta { margin-top: 8px; font-size: 11px; color: #9ca3af; }
+.md-ozet { font-size: 13px; color: #374151; margin: 12px 0 10px; font-weight: 600; }
+.md-tablo { width: 100%; border-collapse: collapse; font-size: 13px; }
+.md-tablo th, .md-tablo td { border-bottom: 1px solid #e5e7eb; padding: 7px 8px; text-align: left; }
+.md-tablo th { color: #6b7280; font-size: 12px; }
+.md-sag { text-align: right; }
+.md-kirmizi td { background: #fee2e2; color: #991b1b; }
+.md-uyari { display: none; margin-top: 12px; padding: 10px 12px; border-radius: 5px; font-size: 13px; }
+.md-uyari-kirmizi { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+.md-uyari-sari { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+.md-etiket { display: inline-block; padding: 1px 6px; border-radius: 8px; background: #e5e7eb; color: #4b5563; font-size: 10px; vertical-align: middle; }
+.md-onay { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+.md-onay label { font-size: 13px; }
+.md-repost { border: 1px solid #e5e7eb; border-radius: 6px; padding: 12px; font-size: 13px; color: #6b7280; background: #f9fafb; }
+</style>
+<div class="md-wrap">
+	<div class="md-sec" id="md-sec-tarih">
+		<h3>Dönem</h3>
+		<div class="md-tarih">
+			<div><label>Başlangıç</label><input type="date" id="md-from"></div>
+			<div><label>Bitiş</label><input type="date" id="md-to"></div>
+			<button type="button" class="md-btn" id="md-btn-kaynak">Kaynakları getir</button>
+		</div>
+	</div>
+
+	<div class="md-sec" id="md-sec-havuz">
+		<h3>Gider Havuzları</h3>
+		<div class="md-havuzlar">
+			<div class="md-havuz" id="md-havuz-720">
+				<div class="md-havuz-baslik">720 Havuzu</div>
+				<div class="md-havuz-tutar">—</div>
+				<div class="md-havuz-detay"></div>
+			</div>
+			<div class="md-havuz" id="md-havuz-730">
+				<div class="md-havuz-baslik">730 Havuzu</div>
+				<div class="md-havuz-tutar">—</div>
+				<div class="md-havuz-detay"></div>
+			</div>
+		</div>
+		<div class="md-not" id="md-kapsam-not">770 kapsam dışı — dağıtıma girmez. Kapsam dışı (dislanan): —</div>
+		<div class="md-meta" id="md-snapshot"></div>
+	</div>
+
+	<div class="md-sec" id="md-sec-gider">
+		<h3>Gider Satırları</h3>
+		<table class="md-tablo">
+			<thead>
+				<tr>
+					<th>Fiş (Yevmiye No)</th>
+					<th>Tarih</th>
+					<th>Hesap</th>
+					<th>Açıklama</th>
+					<th class="md-sag">Borç</th>
+					<th class="md-sag">Alacak</th>
+				</tr>
+			</thead>
+			<tbody id="md-gider-satirlar"></tbody>
+		</table>
+	</div>
+
+	<div class="md-sec" id="md-sec-uretim">
+		<h3>Üretim Fişleri</h3>
+		<button type="button" class="md-btn" id="md-btn-uretim">Üretim fişleri</button>
+		<div class="md-ozet" id="md-uretim-ozet"></div>
+		<table class="md-tablo">
+			<thead>
+				<tr>
+					<th>Fiş</th>
+					<th>Tarih</th>
+					<th>Ürün Kodu</th>
+					<th>Ürün Adı</th>
+					<th>Birim</th>
+					<th class="md-sag">Miktar</th>
+					<th class="md-sag">Kg Katsayı</th>
+					<th class="md-sag">Kg</th>
+				</tr>
+			</thead>
+			<tbody id="md-uretim-satirlar"></tbody>
+		</table>
+		<div class="md-uyari md-uyari-kirmizi" id="md-katsayi-uyari"></div>
+		<div class="md-uyari md-uyari-sari" id="md-kapsam-uyari"></div>
+	</div>
+
+	<div class="md-sec" id="md-sec-dagitim">
+		<h3>Dağıtım</h3>
+		<button type="button" class="md-btn" id="md-btn-onizleme" disabled>Önizleme (sonraki adım)</button>
+		<table class="md-tablo" id="md-onizleme-tablo" style="margin-top:12px;">
+			<thead>
+				<tr>
+					<th>Fiş</th>
+					<th>Ürün</th>
+					<th class="md-sag">Kg</th>
+					<th class="md-sag">Pay 720</th>
+					<th class="md-sag">Pay 730</th>
+					<th class="md-sag">Toplam Pay</th>
+					<th class="md-sag">Mevcut Maliyet <span class="md-etiket">tahmini</span></th>
+				</tr>
+			</thead>
+			<tbody id="md-onizleme-satirlar"></tbody>
+		</table>
+		<div class="md-onay">
+			<button type="button" class="md-btn" id="md-btn-720" disabled></button>
+			<label><input type="checkbox" id="md-dogrudan"> Doğrudan onayla</label>
+			<button type="button" class="md-btn" id="md-btn-lcv" disabled>LCV oluştur</button>
+			<span>LCV: <span id="md-lcv-link">—</span></span>
+		</div>
+	</div>
+
+	<div class="md-sec" id="md-sec-kontrol">
+		<h3>Repost Durumu</h3>
+		<div class="md-repost" id="md-repost">—</div>
+		<div class="md-uyari md-uyari-sari" id="md-gecmis-uyari"></div>
+	</div>
+</div>
