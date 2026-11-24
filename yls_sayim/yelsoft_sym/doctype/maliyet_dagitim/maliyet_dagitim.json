@@ -38,7 +38,7 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Durum",
-   "options": "Draft\nPreviewed\nLCV Draft\nSubmitted\nRepost Pending\nRepost Failed",
+   "options": "Draft\nPreviewed\nLCV Draft\nSubmitted\nRepost Pending\nRepost Failed\nCompleted",
    "read_only": 1
   },
   {
