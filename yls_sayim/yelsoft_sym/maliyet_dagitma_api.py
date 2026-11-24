@@ -40,6 +40,15 @@ HARIC_ONEKLER = ("770",)  # ozellikle 770: kapsam disi giderler
 KURUS = Decimal("0.01")
 KG_ONEDALIK = 3
 
+# Acik karar #12 (plan §7): "dogrudan onay" (ikinci goz) rolu adi HENUZ
+# kararlasMADI. Hazirlik amaciyla 'Maliyet Onaylayıcı' adi ONAY_ROLU sabitinde
+# tutulur; rol adi karar kapanmadan fixtures/custom_docperm_maliyet_onay
+# .json.disabled PASIF kalir — migrate varsayilan olarak bu rol icin HICBIR
+# Role/Custom DocPerm kaydı üretmez. Aktivasyon: karar #12 kapaninca dosya
+# adindaki .disabled kaldirilip migrate kosulur. Task 5.2 'dogrudan onayla'
+# kapisi (direct_submit=1) bu sabit uzerinden acilacak.
+ONAY_ROLU = "Maliyet Onaylayıcı"
+
 
 # ---------------------------------------------------------------- saf yardimcilar
 

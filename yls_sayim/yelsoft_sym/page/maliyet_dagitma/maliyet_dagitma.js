@@ -1,5 +1,6 @@
-// YLS Sayim - Maliyet Dagitma Desk Page (Faz 6 / Task 6.1 iskeleti)
-// Yalniz okuma uclari cagirir; sayfa acilisinda tarih araligi disinda istek atmaz.
+// YLS Sayim - Maliyet Dagitma Desk Page (Faz 6)
+// Yalniz okuma uclari cagirir (get_source / get_production_entries / preview);
+// sayfa acilisinda tarih araligi disinda istek atmaz. Yazma uclari bu turda pasif.
 frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	var page = frappe.ui.make_app_page({
 		parent: wrapper,
@@ -10,17 +11,15 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	// Canli okuma uclari (suni taraf: maliyet_dagitma_api.py)
 	var API = "yls_sayim.yelsoft_sym.maliyet_dagitma_api.";
 
-	// Sonraki adimda baglanacak uclar. null = bagli degil -> ilgili dugme pasif.
+	// Yazma uclari bu turda BAGLI DEGIL -> karsilikli dugmeler pasif (guncel tooltip'lerle).
 	var UCL = {
-		onizleme: null, // ornek: API + "preview"
-		aktar_720: null, // ornek: API + "transfer_720"
-		lcv_olustur: null // ornek: API + "create_lcv"
+		aktar_720: null, // ornek: API + "transfer_720" (Faz 3'te baglanacak)
+		lcv_olustur: null // ornek: API + "create_lcv" (sonraki adimda baglanacak)
 	};
 
 	var IPUCLU = {
-		onizleme: "Önizleme ucu henüz bağlı değil; sonraki adımda etkinleşecek.",
-		aktar_720: "720 kaynak fişi kapısı henüz bağlı değil (TRANSFERRED / DRAFT_ONLY / MISSING); sonraki adımda etkinleşecek.",
-		lcv_olustur: "LCV oluşturma ucu henüz bağlı değil; sonraki adımda etkinleşecek."
+		aktar_720: "Açık kararlar #15/#16 nedeniyle sunucuda fail-closed; 720 aktarımı bu ortamda yapılamaz.",
+		lcv_olustur: "Önce önizleme + snapshot gerekli; LCV ucu bu turda pasif."
 	};
 
 	// HTML sablonu (frappe.templates["maliyet_dagitma"])
@@ -45,7 +44,6 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	var $btnLcv = page.body.find("#md-btn-lcv");
 	var $lcvLink = page.body.find("#md-lcv-link");
 	var $repost = page.body.find("#md-repost");
-	var $gecmisUyari = page.body.find("#md-gecmis-uyari");
 
 	// ---- Tarih varsayilanlari: icinde bulunulan ayin 1 ve son gunu ----
 	var simdi = new Date();
@@ -103,7 +101,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 			error: function (err) {
 				$btnKaynak.prop("disabled", false);
 				frappe.show_alert({
-					message: "Kaynak yükleme hatası: " + ((err && err.message) || "Bilinmeyen hata"),
+					message: "Kaynak yükleme hatası: " + hataMesaji(err),
 					indicator: "red"
 				});
 			}
@@ -123,7 +121,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 
 		// donem + firma + snapshot zamani
 		$snapshot.text(
-			"Dönem: " + (m.donem || "—") +
+			"Dönem: " + (m.donem && m.donem.from_date ? m.donem.from_date + " .. " + m.donem.to_date : "—") +
 			" | Firma: " + (m.firma_kodlari || []).join(", ") +
 			" | Aralık: " + (m.from_date || "") + " .. " + (m.to_date || "") +
 			" | Snapshot: " + (m.snapshot_ts || "—")
@@ -154,11 +152,11 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 				"<td>" + esc(s.fis_tarih) + "</td>" +
 				"<td>" + esc(s.hesap_kod) + " " + esc(s.hesap_ad) + "</td>" +
 				"<td>" + esc(s.aciklama) + "</td>" +
-				"<td class=\"md-sag\">" + para(s.borc) + "</td>" +
-				"<td class=\"md-sag\">" + para(s.alacak) + "</td>" +
+				'<td class="md-sag">' + para(s.borc) + '</td>' +
+				'<td class="md-sag">' + para(s.alacak) + '</td>' +
 				"</tr>";
 		});
-		if (!satirlar.length) html = "<tr><td colspan=\"6\">Kayıt yok</td></tr>";
+		if (!satirlar.length) html = '<tr><td colspan="6">Kayıt yok</td></tr>';
 		$giderSatirlar.html(html);
 	}
 
@@ -179,7 +177,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 			error: function (err) {
 				$btnUretim.prop("disabled", false);
 				frappe.show_alert({
-					message: "Üretim yükleme hatası: " + ((err && err.message) || "Bilinmeyen hata"),
+					message: "Üretim yükleme hatası: " + hataMesaji(err),
 					indicator: "red"
 				});
 			}
@@ -187,108 +185,129 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	});
 
 	function uretimBaz(m) {
-		// ust ozet: toplam kg + fis sayisi + Repack haric bilgisi
+		// ust ozet: toplam kg + fis sayisi + Repack/haric bilgisi (notr bilgi satirlari)
 		$uretimOzet.text(
 			"Toplam: " + sayi(m.toplam_kg, 3) + " kg" +
 			" | Üretim fişi: " + (m.manufacture_fis_sayisi || 0) +
 			" (seçilen " + (m.secilen_fis_sayisi || 0) + ", " + (m.satir_sayisi || 0) + " satır)" +
-			" | Repack hariç: " + (m.repack_fis_sayisi || 0) + " fiş / " + (m.repack_satir_sayisi || 0) + " satır"
+			" | Repack hariç: " + (m.repack_fis_sayisi || 0) + " fiş / " + (m.repack_satir_sayisi || 0) + " satır" +
+			" | Kapsam dışı (üretim dışı fişler): " + (m.haric_fis_sayisi || 0) + " fiş / " +
+			(m.haric_satir_sayisi || 0) + " satır"
 		);
 
 		var html = "";
 		$.each(m.satirlar || [], function (_, s) {
 			html +=
-				"<tr" + (s.katsayi_eksik ? " class=\"md-kirmizi\"" : "") + ">" +
+				"<tr" + (s.katsayi_eksik || s.hata ? ' class="md-kirmizi"' : "") + ">" +
 				"<td>" + esc(s.stock_entry) + "</td>" +
 				"<td>" + esc(s.posting_date) + "</td>" +
 				"<td>" + esc(s.item_code) + "</td>" +
 				"<td>" + esc(s.item_name) + "</td>" +
 				"<td>" + esc(s.uom) + "</td>" +
-				"<td class=\"md-sag\">" + sayi(s.stock_qty) + "</td>" +
-				"<td class=\"md-sag\">" + (s.kg_katsayi === null || s.kg_katsayi === undefined ? "—" : sayi(s.kg_katsayi)) + "</td>" +
-				"<td class=\"md-sag\">" + (s.kg === null || s.kg === undefined ? "—" : sayi(s.kg)) + "</td>" +
+				'<td class="md-sag">' + sayi(s.stock_qty) + '</td>' +
+				'<td class="md-sag">' + (s.kg_katsayi === null || s.kg_katsayi === undefined ? "—" : sayi(s.kg_katsayi)) + '</td>' +
+				'<td class="md-sag">' + (s.kg === null || s.kg === undefined ? "—" : sayi(s.kg)) + '</td>' +
 				"</tr>";
 		});
-		if (!(m.satirlar || []).length) html = "<tr><td colspan=\"8\">Kayıt yok</td></tr>";
+		if (!(m.satirlar || []).length) html = '<tr><td colspan="8">Kayıt yok</td></tr>';
 		$uretimSatirlar.html(html);
 
-		// tablo alti uyari blogu: katsayisi eksik satirlar (kac satir, hangi fis)
+		// tablo alti uyari: katsayi eksik / hatali satirlar (kac satir, hangi fis) — kural: dagitim durur
 		var eksik = m.katsayi_eksik || [];
-		if (eksik.length) {
-			var fisler = benzersiz($.map(eksik, function (s) { return s.stock_entry; }));
-			$katsayiUyari
-				.html("<b>Kg katsayısı eksik " + eksik.length + " satır</b> — dağıtım durur. Fişler: " + esc(fisler.join(", ")))
-				.show();
+		var hatalar = m.hatalar || [];
+		if (eksik.length || hatalar.length) {
+			var fisler = benzersiz($.map(eksik.concat(hatalar), function (s) { return s.stock_entry; }));
+			var detay = "";
+			if (eksik.length) detay += "Kg katsayısı eksik " + eksik.length + " satır. ";
+			if (hatalar.length) {
+				detay += "Hatalı " + hatalar.length + " satır: " +
+					esc($.map(hatalar, function (s) {
+						return (s.stock_entry_item || s.stock_entry) + " (" + (s.hata || "") + ")";
+					}).join("; ")) + ". ";
+			}
+			detay += "Fişler: " + esc(fisler.join(", ")) + " — dağıtım durur.";
+			$katsayiUyari.html("<b>Uyarı</b> " + detay).show();
 		} else {
 			$katsayiUyari.hide().empty();
 		}
 
-		// kapsam disi uretim uyari
-		if ((m.haric_fis_sayisi || 0) > 0 || (m.haric_satir_sayisi || 0) > 0) {
-			$kapsamUyari
-				.text("Kapsam dışı üretim mevcut: " + (m.haric_fis_sayisi || 0) + " fiş (Repack dahil diğer tipler) / " +
-					(m.haric_satir_sayisi || 0) + " satır (hammadde vb.)")
-				.show();
+		// alarm yorgunlugu yok: kapsam uyarisi YALNIZ repack ya da katsayi eksik varken acilir;
+		// haric_fis_sayisi her zaman >0 oldugu icin ustteki ozette notr bilgi olarak durur.
+		if ((m.repack_fis_sayisi || 0) > 0 || eksik.length > 0) {
+			var parcalar = [];
+			if ((m.repack_fis_sayisi || 0) > 0) {
+				parcalar.push("Repack dağıtıma girmez: " + (m.repack_fis_sayisi || 0) + " fiş / " +
+					(m.repack_satir_sayisi || 0) + " satır");
+			}
+			if (eksik.length > 0) parcalar.push("kg katsayısı eksik " + eksik.length + " satır");
+			$kapsamUyari.text("Dikkat: " + parcalar.join(" | ")).show();
 		} else {
 			$kapsamUyari.hide().empty();
 		}
-
-		// gecmis tarihli uretim uyari alani (bosken gizli)
-		var gecmis = $.grep(m.satirlar || [], function (s) {
-			return s.posting_date && m.from_date && String(s.posting_date) < String(m.from_date);
-		});
-		gecmisUyariBaz(gecmis);
 	}
 
-	function gecmisUyariBaz(liste) {
-		if (!liste.length) {
-			$gecmisUyari.hide().empty();
-			return;
-		}
-		var fisler = benzersiz($.map(liste, function (s) { return s.stock_entry; }));
-		$gecmisUyari
-			.html("<b>Geçmiş tarihli üretim tespit edildi</b> (" + liste.length + " satır): " +
-				esc(fisler.join(", ")) + " — dağıtımı gözden geçirin.")
-			.show();
-	}
-
-	// ---- 3) Onizleme: uc bagli degilse pasif + "sonraki adim" etiketi ----
-	if (UCL.onizleme) {
-		$btnOnizleme.prop("disabled", false).text("Önizleme");
-		$btnOnizleme.on("click", function () {
-			frappe.call({
-				method: UCL.onizleme,
-				args: { from_date: $from.val(), to_date: $to.val() },
-				callback: function (r) {
-					var m = r.message || {};
-					onizlemeTablo(m.satirlar || m || []);
+	// ---- 3) Onizleme: preview (salt okuma) — kapali kapida sunucu hatasi okunur gosterilir ----
+	$btnOnizleme.prop("disabled", false).text("Önizleme");
+	$btnOnizleme.on("click", function () {
+		$btnOnizleme.prop("disabled", true);
+		frappe.call({
+			method: API + "preview",
+			args: { from_date: $from.val(), to_date: $to.val() },
+			callback: function (r) {
+				$btnOnizleme.prop("disabled", false);
+				if (!r.message) {
+					frappe.show_alert({ message: "Önizleme verisi boş döndü", indicator: "red" });
+					return;
 				}
-			});
+				onizlemeTablo(r.message.kalemler || []);
+			},
+			error: function (r) {
+				$btnOnizleme.prop("disabled", false);
+				// 417 (kapı hatası bugün beklenen davranış): sunucu mesajını göster
+				frappe.msgprint({
+					title: "Önizleme yapılamadı",
+					indicator: "red",
+					message: esc(hataMesaji(r))
+				});
+			}
 		});
-	} else {
-		$btnOnizleme.prop("disabled", true).text("Önizleme (sonraki adım)").attr("title", IPUCLU.onizleme);
+	});
+
+	// frappe.call 417'de error callback'ine parse edilmis yaniti gonderir (_server_messages)
+	function hataMesaji(r) {
+		try {
+			var liste = r && r._server_messages ? JSON.parse(r._server_messages) : [];
+			for (var i = 0; i < liste.length; i++) {
+				var m = typeof liste[i] === "string" ? JSON.parse(liste[i]) : liste[i];
+				if (m && m.message) return String(m.message);
+			}
+		} catch (e) {}
+		if (r && r._error_message) return String(r._error_message);
+		if (r && r.exception) return String(r.exception);
+		return "Bilinmeyen sunucu hatası";
 	}
 
 	function onizlemeTablo(satirlar) {
-		// kolonlar: fis, urun, kg, pay 720, pay 730, toplam pay, mevcut maliyet (tahmini etiketi)
+		// alan adlari sunucu semasinin kendisi: _onizleme_hesapla() kalem anahtarlari
 		var html = "";
 		$.each(satirlar, function (_, s) {
 			html +=
 				"<tr>" +
-				"<td>" + esc(s.fis || s.stock_entry) + "</td>" +
-				"<td>" + esc(s.urun || s.item_code) + "</td>" +
-				"<td class=\"md-sag\">" + sayi(s.kg) + "</td>" +
-				"<td class=\"md-sag\">" + para(s.pay_720) + "</td>" +
-				"<td class=\"md-sag\">" + para(s.pay_730) + "</td>" +
-				"<td class=\"md-sag\">" + para(s.toplam_pay) + "</td>" +
-				"<td class=\"md-sag\">" + para(s.mevcut_maliyet) + " <span class=\"md-etiket\">tahmini</span></td>" +
+				"<td>" + esc(s.stock_entry) + "</td>" +
+				"<td>" + esc(s.item_code) + "</td>" +
+				"<td>" + esc(s.item_name || "—") + "</td>" +
+				"<td>" + esc(s.uom) + "</td>" +
+				'<td class="md-sag">' + sayi(s.kg) + '</td>' +
+				'<td class="md-sag">' + para(s.pay_720) + '</td>' +
+				'<td class="md-sag">' + para(s.pay_730) + '</td>' +
+				'<td class="md-sag">' + para(s.pay_total) + '</td>' +
 				"</tr>";
 		});
-		if (!satirlar.length) html = "<tr><td colspan=\"7\">Kayıt yok</td></tr>";
+		if (!satirlar.length) html = '<tr><td colspan="8">Kayıt yok</td></tr>';
 		$onizlemeSatirlar.html(html);
 	}
 
-	// ---- 4) 720 kaynak fisi kapisi: "720 yi aktar" ----
+	// ---- 4) 720 kaynak fisi kapisi: "720 yi aktar" (bu turda pasif) ----
 	$btn720.text("720'yi aktar");
 	if (UCL.aktar_720) {
 		// kapi durumuna (TRANSFERRED / DRAFT_ONLY / MISSING) gore pasiflesme Faz 3te baglanacak
@@ -297,7 +316,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 		$btn720.prop("disabled", true).attr("title", IPUCLU.aktar_720);
 	}
 
-	// ---- 5) Dogrudan onayla (varsayilan KAPALI) + LCV olustur (pasif, sonraki adim) ----
+	// ---- 5) Dogrudan onayla (varsayilan KAPALI) + LCV olustur (bu turda pasif) ----
 	$dogrudan.prop("checked", false);
 	if (UCL.lcv_olustur) {
 		$btnLcv.prop("disabled", false);
@@ -312,7 +331,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 				callback: function (r) {
 					var m = r.message || {};
 					$lcvLink.html(m.name
-						? "<a href=\"/app/landed-cost-voucher/" + encodeURIComponent(m.name) + "\">" + esc(m.name) + "</a>"
+						? '<a href="/app/landed-cost-voucher/' + encodeURIComponent(m.name) + '">' + esc(m.name) + '</a>'
 						: "—");
 					repostBaz(m.repost || []);
 				}

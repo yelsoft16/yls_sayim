@@ -259,5 +259,10 @@ app_include_js = "/assets/yls_sayim/js/yls_sayim.js"
 # Fixtures
 # --------
 fixtures = [
-    {"doctype": "Print Format", "filters": [["name", "=", "Say\u0131m Fi\u015fi PDF"]]}
+    {"doctype": "Print Format", "filters": [["name", "=", "Say\u0131m Fi\u015fi PDF"]]},
+    # Faz 7 Task 7.2: Maliyet Dagitim / Landed Cost Voucher Custom DocPerm
+    # satirlari (fixtures/custom_docperm_maliyet.json icindeki TUM satirlar
+    # export'a girsin diye parent filtresi; golge semantigi icin mevcut rol
+    # mirror'lari da dosyada). Journal Entry bilerek filtre DISINDA.
+    {"doctype": "Custom DocPerm", "filters": [["parent", "in", ["Maliyet Dagitim", "Landed Cost Voucher"]]]},
 ]

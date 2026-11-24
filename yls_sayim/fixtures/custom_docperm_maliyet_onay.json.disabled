@@ -1,0 +1,32 @@
+[
+ {
+  "doctype": "Role",
+  "name": "Maliyet Onaylayıcı",
+  "role_name": "Maliyet Onaylayıcı",
+  "desk_access": 1,
+  "modified": "2026-11-24 12:00:00"
+ },
+ {
+  "doctype": "Custom DocPerm",
+  "name": "cdp-maliyet-lcv-onay",
+  "modified": "2026-11-24 12:00:00",
+  "parent": "Landed Cost Voucher",
+  "role": "Maliyet Onaylayıcı",
+  "permlevel": 0,
+  "if_owner": 0,
+  "read": 1,
+  "write": 0,
+  "create": 0,
+  "delete": 0,
+  "submit": 1,
+  "cancel": 0,
+  "amend": 0,
+  "select": 0,
+  "report": 0,
+  "export": 0,
+  "import": 0,
+  "share": 0,
+  "print": 0,
+  "email": 0
+ }
+]

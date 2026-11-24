@@ -9,7 +9,9 @@ yerine yetki cagrisinin KODDA VAR oldugunu dogrulayan kaynak (grep) denetimi
 yazilir. Mantik saf yardimcilara ayrilmistir; frappe DB dikişleri sahte
 fonksiyonlarla degistirilir.
 """
+import ast
 import json
+import os
 import re
 import sys
 import types
@@ -349,6 +351,136 @@ class TestParaYazilimi(unittest.TestCase):
             self.assertTrue(api._kapsam_disi(kod), kod)
         for kod in ("720", "720.01.0001", "730.05.0002"):
             self.assertFalse(api._kapsam_disi(kod), kod)
+
+
+# ------------------------------------- Faz 7 Task 7.2: rol + Custom DocPerm
+
+IZIN_ESLEME = {
+    # uc -> [(doctype, ptype)] — maliyet_dagitma_api.py her whitelisted ucta
+    # bu cagrilari yapmak ZORUNDA (Task 7.1, plan §1 madde 5). Eşleme tablosu
+    # kaynak denetiminin referansidir; uç eklenirse tablo DAHA GENIS olmalı.
+    "get_source": [("Maliyet Dagitim", "read")],
+    "get_production_entries": [("Maliyet Dagitim", "read")],
+    "transfer_720": [("Journal Entry", "submit"), ("Maliyet Dagitim", "write")],
+    "preview": [("Maliyet Dagitim", "read")],
+    "create_snapshot": [("Maliyet Dagitim", "write")],
+    "create_lcv": [("Maliyet Dagitim", "write"), ("Landed Cost Voucher", "create")],
+}
+
+PTYPELER = ("read", "write", "create", "delete", "submit", "cancel", "amend",
+            "select", "report", "export", "import", "share", "print", "email")
+
+FIXTURE_YOLU = os.path.join(os.path.dirname(MODUL_YOLU), os.pardir,
+                            "fixtures", "custom_docperm_maliyet.json")
+ONAY_FIXTURE_YOLU = os.path.join(os.path.dirname(MODUL_YOLU), os.pardir,
+                                 "fixtures", "custom_docperm_maliyet_onay.json.disabled")
+
+
+class TestFaz7YetkiDocPerm(unittest.TestCase):
+    """Task 7.2: 'Maliyet Dagitici' rolu + Custom DocPerm fixture + onay rolu
+    hazirligi (acik karar #12). Kaynak/JSON denetimi — agsiz."""
+
+    def _satirlar(self, yol=FIXTURE_YOLU):
+        with open(yol, encoding="utf-8") as f:
+            return json.load(f)
+
+    def _cdp(self):
+        return [s for s in self._satirlar() if s.get("doctype") == "Custom DocPerm"]
+
+    def test_a_fixture_gecerli_json_ve_beklenen_satirlar(self):
+        satirlar = self._satirlar()
+        self.assertIsInstance(satirlar, list)
+        beklenen = {
+            ("Maliyet Dagitim", "Maliyet Dağıtıcı"): {"read", "write", "create"},
+            ("Landed Cost Voucher", "Maliyet Dağıtıcı"): {"read", "create"},
+            # GOLGE SEMANTIGI (frappe/permissions.py:get_valid_perms): bir
+            # doctype'ta Custom DocPerm satiri VARSA DocPerm satirlari GEÇERSİZ
+            # kalir → mevcut roller birebir mirror'lanmak ZORUNDA (prod
+            # regresyonuna karsi; canli DocPerm olcumu 24.11.2026).
+            ("Maliyet Dagitim", "System Manager"):
+                {"read", "write", "create", "delete", "report", "share",
+                 "print", "email"},
+            ("Maliyet Dagitim", "Stock Manager"): {"read", "write", "create", "delete"},
+            ("Landed Cost Voucher", "Stock Manager"):
+                {"read", "write", "create", "delete", "submit", "cancel",
+                 "amend", "report", "export", "share"},
+        }
+        bulunan = {}
+        for s in self._cdp():
+            bulunan[(s.get("parent"), s.get("role"))] = {
+                p for p in PTYPELER if s.get(p)}
+        self.assertEqual(bulunan, beklenen)
+        self.assertTrue(any(s.get("doctype") == "Role"
+                            and s.get("name") == "Maliyet Dağıtıcı"
+                            for s in satirlar))
+
+    def test_b_lcv_dagitici_satirinda_submit_yok(self):
+        satirlar = [s for s in self._cdp()
+                    if s.get("parent") == "Landed Cost Voucher"
+                    and s.get("role") == "Maliyet Dağıtıcı"]
+        self.assertEqual(len(satirlar), 1)
+        s = satirlar[0]
+        for alan in ("submit", "cancel", "amend", "delete", "write"):
+            self.assertEqual(int(s.get(alan) or 0), 0,
+                             "LCV satırında %s olmamalı" % alan)
+
+    def test_c_journal_entry_satiri_yok(self):
+        self.assertEqual(
+            [s for s in self._cdp() if s.get("parent") == "Journal Entry"], [])
+
+    def test_d_onay_rolu_hazir_ama_aktive_degil(self):
+        self.assertEqual(api.ONAY_ROLU, "Maliyet Onaylayıcı")  # acik karar #12
+        self.assertEqual(
+            [s for s in self._cdp() if s.get("role") == api.ONAY_ROLU], [])
+        self.assertTrue(os.path.exists(ONAY_FIXTURE_YOLU))
+        self.assertFalse(ONAY_FIXTURE_YOLU.endswith(".json"))  # migrate import ETMEZ
+        hazirlik = self._satirlar(ONAY_FIXTURE_YOLU)
+        self.assertTrue(any(s.get("doctype") == "Custom DocPerm"
+                            and s.get("role") == api.ONAY_ROLU
+                            and s.get("submit")
+                            for s in hazirlik))
+
+    def test_e_her_whitelisted_ucta_yetki_cagrisi(self):
+        kaynak = _kaynak()
+        uclar = set(re.findall(r"@frappe\.whitelist\(\)\s*\ndef (\w+)\(", kaynak))
+        self.assertEqual(uclar, set(IZIN_ESLEME),
+                         "whitelisted uç ↔ izin eşlemesi tablosu güncel olmalı")
+        for uc, izinler in IZIN_ESLEME.items():
+            govde = _govde(uc)
+            for doctype, ptype in izinler:
+                self.assertIn(
+                    'frappe.has_permission("%s", "%s", throw=True)'
+                    % (doctype, ptype),
+                    govde,
+                    "%s ucunda %s/%s yetki çağrısı yok" % (uc, doctype, ptype))
+
+    def test_f_hata_mesajlarinda_mikro_kimligi_parola_url_yok(self):
+        """Kaynak denetimi: hata mesajları Mikro kimlik/parola/URL sızdırmaz."""
+        yasak = re.compile(
+            r"sifre|şifre|parola|password|api_?key|kullanici|kimlik_alanlari"
+            r"|kim\s*\[|veri\s*\[|govde|BASE|https?://"
+            r"|\b\d{1,3}(?:\.\d{1,3}){3}\b", re.IGNORECASE)
+        mesaj_adlari = {"throw", "msgprint", "Msgprint", "MikroOkumaHatasi",
+                        "ValueError"}
+        kok = os.path.dirname(MODUL_YOLU)
+        for ad in ("maliyet_dagitma_api.py", "mikro_okuma.py", "je_kapisi.py",
+                   "lcv_olustur.py"):
+            with open(os.path.join(kok, ad), encoding="utf-8") as f:
+                kaynak = f.read()
+            for dugum in ast.walk(ast.parse(kaynak)):
+                if not isinstance(dugum, ast.Call):
+                    continue
+                hedef = dugum.func
+                cagri = (hedef.attr if isinstance(hedef, ast.Attribute)
+                         else hedef.id if isinstance(hedef, ast.Name) else "")
+                if cagri not in mesaj_adlari:
+                    continue
+                for arg in dugum.args:
+                    parca = ast.get_source_segment(kaynak, arg) or ""
+                    self.assertIsNone(
+                        yasak.search(parca),
+                        "%s mesajı kimlik/parola/URL içermemeli: %s"
+                        % (ad, parca))
 
 
 if __name__ == "__main__":
