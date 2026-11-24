@@ -11,15 +11,16 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	// Canli okuma uclari (suni taraf: maliyet_dagitma_api.py)
 	var API = "yls_sayim.yelsoft_sym.maliyet_dagitma_api.";
 
-	// Yazma uclari bu turda BAGLI DEGIL -> karsilikli dugmeler pasif (guncel tooltip'lerle).
+	// Yazma uclari sunucuda HAZIR (transfer_720 / create_lcv) ama bilincli olarak
+	// PASIF baglandi: canli onay/acik kararlar #15/#16 kapanmadan dugmeler acilmaz.
 	var UCL = {
-		aktar_720: null, // ornek: API + "transfer_720" (Faz 3'te baglanacak)
-		lcv_olustur: null // ornek: API + "create_lcv" (sonraki adimda baglanacak)
+		aktar_720: null, // API + "transfer_720" — sunucuda hazir, bilincli pasif (acik kararlar #15/#16)
+		lcv_olustur: null // API + "create_lcv" — sunucuda hazir, bilincli pasif (acik kararlar #15/#16)
 	};
 
 	var IPUCLU = {
 		aktar_720: "Açık kararlar #15/#16 nedeniyle sunucuda fail-closed; 720 aktarımı bu ortamda yapılamaz.",
-		lcv_olustur: "Önce önizleme + snapshot gerekli; LCV ucu bu turda pasif."
+		lcv_olustur: "Önce önizleme + snapshot gerekli; LCV ucu bilinçli olarak pasif (açık kararlar #15/#16)."
 	};
 
 	// HTML sablonu (frappe.templates["maliyet_dagitma"])
@@ -30,6 +31,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	var $to = page.body.find("#md-to");
 	var $btnKaynak = page.body.find("#md-btn-kaynak");
 	var $btnUretim = page.body.find("#md-btn-uretim");
+	var $dahilEt = page.body.find("#md-dahil-et");
 	var $kapsamNot = page.body.find("#md-kapsam-not");
 	var $snapshot = page.body.find("#md-snapshot");
 	var $giderSatirlar = page.body.find("#md-gider-satirlar");
@@ -223,11 +225,19 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	}
 
 	// ---- 2) Uretim fisleri -> get_production_entries (kg havuzu) ----
+	// MINÖR-4: "Maliyetlenmiş fişleri de göster" işaretliyse dahil_et=1 gider
+	// (get_production_entries + preview aynı bayrağı paylaşır).
+	function uretimArgs() {
+		var args = { from_date: $from.val(), to_date: $to.val() };
+		if ($dahilEt.is(":checked")) args.dahil_et = 1;
+		return args;
+	}
+
 	$btnUretim.on("click", function () {
 		$btnUretim.prop("disabled", true);
 		frappe.call({
 			method: API + "get_production_entries",
-			args: { from_date: $from.val(), to_date: $to.val() },
+			args: uretimArgs(),
 			callback: function (r) {
 				$btnUretim.prop("disabled", false);
 				if (!r.message) {
@@ -252,6 +262,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 			"Toplam: " + sayi(m.toplam_kg, 3) + " kg" +
 			" | Üretim fişi: " + (m.manufacture_fis_sayisi || 0) +
 			" (seçilen " + (m.secilen_fis_sayisi || 0) + ", " + (m.satir_sayisi || 0) + " satır)" +
+			" | Maliyetlenmiş fiş: " + (m.maliyetlenmis_fis_sayisi || 0) +
 			" | Repack hariç: " + (m.repack_fis_sayisi || 0) + " fiş / " + (m.repack_satir_sayisi || 0) + " satır" +
 			" | Kapsam dışı (üretim dışı fişler): " + (m.haric_fis_sayisi || 0) + " fiş / " +
 			(m.haric_satir_sayisi || 0) + " satır"
@@ -314,7 +325,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 		$btnOnizleme.prop("disabled", true);
 		frappe.call({
 			method: API + "preview",
-			args: { from_date: $from.val(), to_date: $to.val() },
+			args: uretimArgs(),
 			callback: function (r) {
 				$btnOnizleme.prop("disabled", false);
 				if (!r.message) {

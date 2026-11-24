@@ -179,6 +179,9 @@ def _eslesir(kayit, filtreler):
             elif op == "<":
                 if deger is None or not (deger < hedef):
                     return False
+            elif op == "<=":
+                if deger is None or not (deger <= hedef):
+                    return False
             elif op == ">=":
                 if deger is None or not (str(deger) >= str(hedef)):
                     return False
@@ -661,6 +664,54 @@ class TestRepostTakip(Kurulum):
         self.assertEqual(sonuc["repost"]["status"], "Repost Pending")
         self.assertEqual([s["repost_entry"] for s in self.md.get("repost")],
                          ["RIV-2026-00001"])
+
+
+class TestCakismaBloke(Kurulum):
+    """(ret bulgusu ÖNEMLİ-2) çakışma blokajı yalnız preview'da DEĞİL —
+    create_snapshot ve create_lcv da dönem çakışmasında durar. Kendi kaydı
+    (haric_name) kendini bloklamaz."""
+
+    def cakisan_kur(self, **ek):
+        temel = {"name": "MD-EYLUL", "company": COMPANY, "docstatus": 0,
+                 "period_from": "2026-09-15", "period_to": "2026-10-05",
+                 "period_key": "Furisan Gıda Sanayi|2026-09-15|2026-10-05",
+                 "status": "Submitted", "lcv": "MAT-LCV-2026-00002"}
+        temel.update(ek)
+        self.sahte.tablolar.setdefault("Maliyet Dagitim", []).append(NS(**temel))
+
+    def test_snapshot_cakisan_donemde_throw(self):
+        self.cakisan_kur()
+        with self.assertRaises(Exception) as y:
+            api.create_snapshot(MD_ADI)
+        mesaj = str(y.exception)
+        self.assertIn("çakışan", mesaj)
+        self.assertIn("MD-EYLUL", mesaj)
+        self.assertEqual(self.md._kaydedilen, 0)               # yazma yok
+
+    def test_lcv_cakisan_donemde_throw(self):
+        self.cakisan_kur()
+        cagrilar = []
+        lcv_olustur.lcv_taslak = (
+            lambda *a, **k: cagrilar.append(a) or {"islem": "x", "lcv": LCV_ADI})
+        with self.assertRaises(Exception) as y:
+            api.create_lcv(MD_ADI)
+        self.assertIn("çakışan", str(y.exception))
+        self.assertEqual(cagrilar, [])                          # taslak bile yok
+
+    def test_onay_yolu_cakismada_durur(self):
+        self.onay_rolleri()
+        self.cakisan_kur()
+        with self.assertRaises(Exception) as y:
+            api.create_lcv(MD_ADI, onay_direct=1)
+        self.assertIn("çakışan", str(y.exception))
+        self.assertEqual(self.lcv._onaylanan, 0)                # submit yok
+
+    def test_kendi_kaydi_bloklamaz(self):
+        self.cakisan_kur(name=MD_ADI, period_key=DONEM_ANAHTARI,
+                         period_from="2026-10-01", period_to="2026-10-31",
+                         status="LCV Draft", lcv=LCV_ADI)
+        sonuc = api.create_snapshot(MD_ADI)                     # throw yok
+        self.assertFalse(sonuc["dryrun"])
 
 
 # -------------------------------------------------- kaynak (AST) denetimleri

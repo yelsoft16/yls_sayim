@@ -500,6 +500,29 @@ def _kapi_zorunlu(company, from_date, to_date):
     return gate
 
 
+def _cakisma_zorunlu(company, ilk, son, haric_name=None):
+    """Donemle kesisen (kismi cakisma dahil) baska Maliyet Dagitim kaydi varsa
+    yeni dagitim DURUR — preview / create_snapshot / create_lcv ORTAK
+    yardimcisi (ret bulgusu: cakisma blokaji yalniz preview'daydi).
+
+    Kural kapsam_durumu ile AYNI: period_key'i (company|ilk|son) birebir ayni
+    kayit "ayni donem" gostergesidir, cakisma SAYILMAZ; kendi kaydi
+    (haric_name) kendini hicbir zaman bloklamaz. Iptal (docstatus=2) kayit
+    engellemez. SALT OKUNUR — yalniz _maliyet_dagitim_kayitlari sorgusu.
+    """
+    anahtar = "%s|%s|%s" % (company, ilk, son)
+    cakisan = [k for k in _maliyet_dagitim_kayitlari(ilk, son)
+               if str(k.name) != str(haric_name) and str(k.period_key) != anahtar]
+    if not cakisan:
+        return None
+    liste = "; ".join(
+        "%s (%s..%s, %s)" % (k.name, str(k.period_from)[:10],
+                             str(k.period_to)[:10], k.status or "-")
+        for k in cakisan)
+    frappe.throw("Dönemle çakışan Maliyet Dagitim kaydı var; kısmi "
+                 "çakışmada yeni dağıtım durdurulur: " + liste)
+
+
 def _aciklama(firma, fis_no, ilk, son):
     """user_remark kalibi: 'Mikro {firma} yevmiye {no} - {dönem}' (mukerrer kilidi de bu metin)."""
     return f"Mikro {firma} yevmiye {fis_no} - {ilk}..{son}"
@@ -829,6 +852,7 @@ def _onizleme_hesapla(company, ilk, son, pool_730_duzeltme=Decimal("0.00"),
             "stock_entry": s["stock_entry"],
             "stock_entry_item": s["stock_entry_item"],
             "item_code": s["item_code"],
+            "item_name": s.get("item_name") or "",
             "uom": s["uom"],
             "stock_qty": s["stock_qty"],
             "kg_katsayi": s["kg_katsayi"],
@@ -869,19 +893,13 @@ def preview(name=None, from_date=None, to_date=None, dahil_et=None):
     fis uyariyi BLOKLAMAZ — 'uyarilar' listesi doner, karar kullaniciya
     aittir (dahil_et=1 ile dagitima alinabilir).
     Kapi gecerse _onizleme_hesapla kalem satirlarini (stock_entry,
-    stock_entry_item, item_code, uom, stock_qty, kg_katsayi, kg, pay_720,
-    pay_730, pay_total) ve ozeti doner.
+    stock_entry_item, item_code, item_name, uom, stock_qty, kg_katsayi, kg,
+    pay_720, pay_730, pay_total) ve ozeti doner.
     """
     frappe.has_permission("Maliyet Dagitim", "read", throw=True)
     company, ilk, son = _donem_al(name, from_date, to_date)
     kapsam = kapsam_durumu(ilk, son)                 # Task 6.2 gostergeleri
-    if kapsam["cakisan_donemler"]:
-        liste = "; ".join(
-            "%s (%s..%s, %s)" % (c["name"], c["period_from"], c["period_to"],
-                                 c["status"] or "-")
-            for c in kapsam["cakisan_donemler"])
-        frappe.throw("Dönemle çakışan Maliyet Dagitim kaydı var; kısmi "
-                     "çakışmada yeni dağıtım durdurulur: " + liste)
+    _cakisma_zorunlu(company, ilk, son, haric_name=name)   # ortak blokaj
     gate = _kapi_zorunlu(company, ilk, son)
     sonuc = _onizleme_hesapla(company, ilk, son, dahil_et=dahil_et)
     uyarilar = []
@@ -909,6 +927,8 @@ def create_snapshot(name):
     frappe.has_permission("Maliyet Dagitim", "write", throw=True)
     md = frappe.get_doc("Maliyet Dagitim", name)
     _donem_kilidi(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
+    _cakisma_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10],
+                     haric_name=name)                 # ortak cakisma blokaji
     _kapi_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
     _repost_engeli(md)                        # Task 5.4: kuyruk kapaliyken yeni dagitim YOK
     from yls_sayim.yelsoft_sym import lcv_olustur
@@ -950,6 +970,8 @@ def create_lcv(name, onay_direct=0):
                 "sayfa onay kutusu güvenlik aracı değildir" % ONAY_ROLU)
     md = frappe.get_doc("Maliyet Dagitim", name)
     _donem_kilidi(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
+    _cakisma_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10],
+                     haric_name=name)                 # ortak cakisma blokaji
     _kapi_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
     _repost_engeli(md)                        # Task 5.4: kuyruk kapaliyken onay YOK
     kuru = os.environ.get("MALIYET_DRYRUN") == "1"

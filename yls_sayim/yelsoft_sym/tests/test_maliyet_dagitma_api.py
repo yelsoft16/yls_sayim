@@ -807,5 +807,107 @@ class TestPreviewKapsam(unittest.TestCase):
         self.assertEqual(s["kapi"]["durum"], "TRANSFERRED")
 
 
+class TestOnizlemeKalemler(unittest.TestCase):
+    """(MİNÖR-3) önizleme kalem satırında item_name (kaynak: get_production_entries)."""
+
+    def _uretim(self, satir):
+        return {"satirlar": [satir], "katsayi_eksik": [], "hatalar": []}
+
+    def _kaynak(self):
+        return {"toplamlar": {"720": {"net": "100.00"}, "730": {"net": "50.00"}}}
+
+    def _satir(self, **ek):
+        temel = {"stock_entry": "MAT-STE-2026-00801", "stock_entry_item": "aaa111",
+                 "item_code": "MMK 0028", "item_name": "KUTU", "uom": "Adet",
+                 "stock_qty": 10.0, "kg_katsayi": 2.0, "kg": 20.0,
+                 "katsayi_eksik": False, "hata": None}
+        temel.update(ek)
+        return temel
+
+    def test_kalem_item_name_tasir(self):
+        s = api._onizleme_hesapla("Furisan Gıda Sanayi", "2026-10-01",
+                                  "2026-10-31",
+                                  kaynak=self._kaynak(),
+                                  uretim=self._uretim(self._satir()))
+        self.assertEqual(s["kalemler"][0]["item_name"], "KUTU")
+        self.assertEqual(s["kalemler"][0]["item_code"], "MMK 0028")
+
+    def test_item_name_yoksa_bos_metin(self):
+        s = api._onizleme_hesapla("Furisan Gıda Sanayi", "2026-10-01",
+                                  "2026-10-31",
+                                  kaynak=self._kaynak(),
+                                  uretim=self._uretim(
+                                      self._satir(item_name=None)))
+        self.assertEqual(s["kalemler"][0]["item_name"], "")
+
+    def test_preview_kalemleri_item_name_tasir(self):
+        """preview() çıktısının kalemleri de item_name taşımalı."""
+        eski = {ad: getattr(api, ad) for ad in ("_onizleme_hesapla", "_kapi_zorunlu")}
+        try:
+            def sahte_onizleme(company, ilk, son, **kw):
+                return eski["_onizleme_hesapla"](
+                    company, ilk, son, kaynak=self._kaynak(),
+                    uretim=self._uretim(self._satir()))
+            api._onizleme_hesapla = sahte_onizleme
+            api._kapi_zorunlu = lambda *a, **k: {"durum": "TRANSFERRED"}
+            s = api.preview(from_date="2026-10-01", to_date="2026-10-31")
+            self.assertEqual(s["kalemler"][0]["item_name"], "KUTU")
+        finally:
+            for ad, fonk in eski.items():
+                setattr(api, ad, fonk)
+
+
+class TestCakismaZorunlu(unittest.TestCase):
+    """(ÖNEMLİ-2) çakışma blokajı ortak yardımcı: preview + create_snapshot +
+    create_lcv. Kendi kaydı (haric_name) kendini bloklamaz."""
+
+    def setUp(self):
+        self._eski = api._maliyet_dagitim_kayitlari
+        self.kayitlar = []
+        api._maliyet_dagitim_kayitlari = lambda ilk, son: self.kayitlar
+
+    def tearDown(self):
+        api._maliyet_dagitim_kayitlari = self._eski
+
+    def _cakisan(self, **ek):
+        temel = {"name": "MD-EYLUL", "period_from": "2026-09-15",
+                 "period_to": "2026-10-05",
+                 "period_key": "Furisan Gıda Sanayi|2026-09-15|2026-10-05",
+                 "status": "Submitted", "lcv": "MAT-LCV-2026-00002"}
+        temel.update(ek)
+        return _md(**temel)
+
+    def test_cakisan_kayit_throw(self):
+        self.kayitlar = [self._cakisan()]
+        with self.assertRaises(Exception) as y:
+            api._cakisma_zorunlu("Furisan Gıda Sanayi", "2026-10-01",
+                                 "2026-10-31")
+        mesaj = str(y.exception)
+        self.assertIn("çakışan", mesaj)
+        self.assertIn("MD-EYLUL", mesaj)
+        self.assertIn("2026-09-15..2026-10-05", mesaj)
+        self.assertIn("Submitted", mesaj)
+
+    def test_haric_name_kendi_kaydini_bloklamaz(self):
+        self.kayitlar = [self._cakisan()]
+        api._cakisma_zorunlu("Furisan Gıda Sanayi", "2026-10-01", "2026-10-31",
+                             haric_name="MD-EYLUL")          # throw yok
+
+    def test_ayni_period_key_kayit_cakisma_sayilmaz(self):
+        """period_key birebir aynı kayıt 'ayni donem' gostergesidir, cakisma degil."""
+        self.kayitlar = [_md()]
+        api._cakisma_zorunlu("Furisan Gıda Sanayi", "2026-10-01",
+                             "2026-10-31")                    # throw yok
+
+    def test_kayit_yoksa_sessiz_gecer(self):
+        self.assertIsNone(api._cakisma_zorunlu(
+            "Furisan Gıda Sanayi", "2026-10-01", "2026-10-31"))
+
+    def test_uc_uc_da_ortak_yardimciyi_cagirir(self):
+        """preview + create_snapshot + create_lcv üçü de _cakisma_zorunlu çağırır."""
+        for uc in ("preview", "create_snapshot", "create_lcv"):
+            self.assertIn("_cakisma_zorunlu(", _govde(uc), uc)
+
+
 if __name__ == "__main__":
     unittest.main()

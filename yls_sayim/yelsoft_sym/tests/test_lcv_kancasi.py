@@ -212,6 +212,19 @@ class TestKapsamdaMi(Temel):
         ]
         self.assertTrue(lcv_kancasi.kapsamda_mi(lcv_uretim()))
 
+    def test_kapsam_kontrolu_toplu_stock_entry_sorgusu(self):
+        """(MİNÖR-1) N+1 get_value YOK — purpose'lar tek get_all ile toplanır."""
+        self.sahte.tablolar["Stock Entry"] = [
+            {"name": "SE-1", "purpose": "Manufacture"},
+            {"name": "SE-2", "purpose": "Manufacture"},
+        ]
+        self.assertTrue(lcv_kancasi.kapsamda_mi(lcv_uretim()))
+        self.assertEqual(self.sahte.kayit["get_value"], [])   # SE başına sorgu YOK
+        self.assertEqual(len(self.sahte.kayit["get_all"]), 1)
+        doctype, filtreler = self.sahte.kayit["get_all"][0]
+        self.assertEqual(doctype, "Stock Entry")
+        self.assertEqual(filtreler, {"name": ["in", ["SE-1", "SE-2"]]})
+
 
 class TestMukerrerDogrula(Temel):
     """(b-f) mükerrer kontrolü: docstatus<2 diğer LCV → throw."""
@@ -293,6 +306,99 @@ class TestMukerrerDogrula(Temel):
         lcv = lcv_uretim(company="Başka A.Ş.")
         lcv_kancasi.mukerrer_lcv_dogrula(lcv)            # throw yok
         self.assertEqual(self.sahte.kayit["get_all"], [])  # sorgu bile yapılmadı
+
+
+class TestBosKalemYedekKontrol(Temel):
+    """(ÖNEMLİ-1) stock_entry_item boş satırda fail-open YOK.
+
+    Çekirdek stock_entry_item'ı zorunlu tutmuyor (REST/elle besleme). Kalem
+    adı yoksa çift bazlı kontrol sessizce ATLANAMAZ: (a) SE bazlı yedek kontrol
+    (aynı receipt_document başka docstatus<2 LCV'nin items/purchase_receipts
+    satırında geçiyorsa throw), (b) belge içi ikiz (receipt_document,
+    stock_entry_item) çifti → throw (ÖNEMLİ-4).
+    """
+
+    def test_bos_stock_entry_item_baska_lcvde_ayni_se_throw(self):
+        """(a) kalem adı boş satırda SE bazlı yedek kontrol throw eder."""
+        tablo_kur(self.sahte, {"SE-1": "Manufacture", "SE-2": "Manufacture"},
+                  [("LCV-2026-0001", "SE-1", "SEI-1")])
+        self.sahte.tablolar["Landed Cost Voucher"] = [
+            {"name": "LCV-2026-0001", "docstatus": 1}]
+        lcv = lcv_uretim(items=[
+            satir(receipt_document_type="Stock Entry", receipt_document="SE-1",
+                  stock_entry_item=None),
+            satir(receipt_document_type="Stock Entry", receipt_document="SE-2",
+                  stock_entry_item="SEI-2"),
+        ])
+        with self.assertRaises(Exception) as y:
+            lcv_kancasi.mukerrer_lcv_dogrula(lcv)
+        mesaj = str(y.exception)
+        self.assertIn("LCV-2026-0001", mesaj)
+        self.assertIn("SE-1", mesaj)
+
+    def test_bos_stock_entry_item_purchase_receipts_tekrari_throw(self):
+        """(a) yedek kontrol diğer LCV'nin purchase_receipts satırını da yakalar."""
+        tablo_kur(self.sahte, {"SE-1": "Manufacture", "SE-2": "Manufacture"}, [])
+        self.sahte.tablolar["Landed Cost Purchase Receipt"] = [
+            {"parent": "LCV-2026-0003", "parenttype": "Landed Cost Voucher",
+             "receipt_document_type": "Stock Entry", "receipt_document": "SE-1"}]
+        self.sahte.tablolar["Landed Cost Voucher"] = [
+            {"name": "LCV-2026-0003", "docstatus": 0}]
+        lcv = lcv_uretim(items=[
+            satir(receipt_document_type="Stock Entry", receipt_document="SE-1",
+                  stock_entry_item=""),
+        ])
+        with self.assertRaises(Exception) as y:
+            lcv_kancasi.mukerrer_lcv_dogrula(lcv)
+        self.assertIn("LCV-2026-0003", str(y.exception))
+
+    def test_bos_stock_entry_item_iptal_lcv_engellemez(self):
+        """Yedek kontrolde de docstatus=2 (iptal) LCV engellemez."""
+        tablo_kur(self.sahte, {"SE-1": "Manufacture", "SE-2": "Manufacture"},
+                  [("LCV-2026-0001", "SE-1", "SEI-1")])
+        self.sahte.tablolar["Landed Cost Voucher"] = [
+            {"name": "LCV-2026-0001", "docstatus": 2}]
+        lcv_kancasi.mukerrer_lcv_dogrula(lcv_uretim(items=[
+            satir(receipt_document_type="Stock Entry", receipt_document="SE-1",
+                  stock_entry_item=None)]))            # throw yok
+
+    def test_bos_stock_entry_item_kendi_satiri_ve_cakismasiz_gecer(self):
+        """Yedek kontrol kendi satırlarını (kendisi haric) bloklamaz."""
+        tablo_kur(self.sahte, {"SE-1": "Manufacture", "SE-2": "Manufacture"},
+                  [("LCV-2026-0002", "SE-1", None)])
+        self.sahte.tablolar["Landed Cost Voucher"] = [
+            {"name": "LCV-2026-0002", "docstatus": 0}]
+        lcv_kancasi.mukerrer_lcv_dogrula(lcv_uretim(name="LCV-2026-0002", items=[
+            satir(receipt_document_type="Stock Entry", receipt_document="SE-1",
+                  stock_entry_item=None)]))            # throw yok
+
+    def test_belge_icinde_ikiz_cift_throw(self):
+        """(b/ÖNEMLİ-4) aynı (SE, kalem) çifti aynı belgede ikinci kez → throw."""
+        tablo_kur(self.sahte, {"SE-1": "Manufacture", "SE-2": "Manufacture"}, [])
+        lcv = lcv_uretim(items=[
+            satir(receipt_document_type="Stock Entry", receipt_document="SE-1",
+                  stock_entry_item="SEI-1"),
+            satir(receipt_document_type="Stock Entry", receipt_document="SE-1",
+                  stock_entry_item="SEI-1"),
+            satir(receipt_document_type="Stock Entry", receipt_document="SE-2",
+                  stock_entry_item="SEI-2"),
+        ])
+        with self.assertRaises(Exception) as y:
+            lcv_kancasi.mukerrer_lcv_dogrula(lcv)
+        self.assertIn("SEI-1", str(y.exception))
+
+    def test_belge_icinde_ikiz_bos_kalem_throw(self):
+        """(b/ÖNEMLİ-4) kalem adı boş ikiz satır da (SE, boş) çiftiyle throw."""
+        tablo_kur(self.sahte, {"SE-1": "Manufacture", "SE-2": "Manufacture"}, [])
+        lcv = lcv_uretim(items=[
+            satir(receipt_document_type="Stock Entry", receipt_document="SE-1",
+                  stock_entry_item=None),
+            satir(receipt_document_type="Stock Entry", receipt_document="SE-1",
+                  stock_entry_item=None),
+        ])
+        with self.assertRaises(Exception) as y:
+            lcv_kancasi.mukerrer_lcv_dogrula(lcv)
+        self.assertIn("SE-1", str(y.exception))
 
 
 class TestKaynakDenetimi(unittest.TestCase):
