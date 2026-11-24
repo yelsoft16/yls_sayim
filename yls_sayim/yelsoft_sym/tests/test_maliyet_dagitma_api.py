@@ -33,12 +33,14 @@ _sahte.whitelist = _whitelist
 _sahte.has_permission = lambda *args, **kwargs: True
 _sahte.throw = lambda msg, exc=Exception: (_ for _ in ()).throw(exc(msg))
 _sahte.get_all = lambda *args, **kwargs: []
+_sahte.db = types.SimpleNamespace(sql=lambda *a, **k: [])   # parti_kapsami db dikişi icin
 _sahte._ = lambda s: s
 sys.modules["frappe"] = _sahte
 
 from yls_sayim.yelsoft_sym import maliyet_dagitma_api as api
 
 api.frappe = _sahte  # modul bagimliligi da sahteye bagli (has_permission cagrilari icin)
+api.parti_kapsami.frappe = _sahte  # parti_kapsami da sahte db'ye bagli (db.sql)
 
 MODUL_YOLU = api.__file__
 JS_YOLU = os.path.join(os.path.dirname(MODUL_YOLU), "page",
@@ -1214,6 +1216,335 @@ class TestJsBaglantilari(unittest.TestCase):
     def test_html_md_lcv_durum_alani_var(self):
         self.assertIn('id="md-lcv-durum"', self._html())
         self.assertIn("md-lcv-durum", self._js())
+
+
+# ------------- GÖREV: parti numarasi kolonu + LCV oncesi parti kapsamı denetimi
+
+def _partisiz_satir(**ek):
+    """parti_kapsami sorgu satiri (ham) — varsayilan: partisiz tuketim satiri."""
+    temel = {"stock_entry": "MAT-STE-2026-00801", "posting_date": "2026-10-08",
+             "item_code": "AMB 0002", "item_name": "KUTU", "qty": 120.0,
+             "uom": "Adet", "warehouse": "Hammadde",
+             "batch_no": "", "serial_and_batch_bundle": "",
+             "has_batch_no": 1, "has_serial_no": 0}
+    temel.update(ek)
+    return temel
+
+
+class TestPartiAlaniUretimSatiri(unittest.TestCase):
+    """get_production_entries: her satir 'parti' tasir (bundle -> virgüllü metin).
+
+    Cikti satirinin serial_and_batch_bundle'i uzerinden Serial and Batch
+    Entry.batch_no degerleri birlesir (tek bundle'da birden cok parti olabilir);
+    bundle'siz satirin 'parti' alani "" (bos) kalir. Diger anahtarlar/sayilar
+    DEGISMEZ. Tek sorgu: _parti_harita TEK cagri, satir basina sorgu YOK.
+    """
+
+    def setUp(self):
+        self._eski = {ad: getattr(api, ad) for ad in (
+            "_uretim_fisleri", "_uretim_satirlari", "_kg_katsayilari",
+            "_haric_satir_sayisi", "_repack_sayilari", "_haric_fis_sayisi",
+            "_parti_harita")}
+        self.harita_cagri = []
+        api._uretim_fisleri = lambda ilk, son: [
+            NS(name="MAT-STE-2026-00801", posting_date="2026-10-08")]
+        api._uretim_satirlari = lambda adlar: [
+            {"stock_entry": "MAT-STE-2026-00801", "stock_entry_item": "aaa111",
+             "item_code": "MMK 0028", "item_name": "KUTU", "uom": "Adet",
+             "stock_qty": 1205.0, "serial_and_batch_bundle": "SABB-0001"},
+            {"stock_entry": "MAT-STE-2026-00801", "stock_entry_item": "bbb222",
+             "item_code": "YMŞ K2", "item_name": "MAMUL", "uom": "Kg",
+             "stock_qty": 7000.0, "serial_and_batch_bundle": ""},
+        ]
+        api._kg_katsayilari = lambda kodlar: {"MMK 0028": 2.0, "YMŞ K2": 1.0}
+        api._haric_satir_sayisi = lambda adlar: 0
+        api._repack_sayilari = lambda ilk, son: (0, 0)
+        api._haric_fis_sayisi = lambda ilk, son: 0
+
+        def sahte_parti_harita(bundle_adlari):
+            self.harita_cagri.append(sorted(bundle_adlari))
+            return {"SABB-0001": "MMK 0028-2026/3, MMK 0028-2026/4"}
+
+        api._parti_harita = sahte_parti_harita
+
+    def tearDown(self):
+        for ad, fonk in self._eski.items():
+            setattr(api, ad, fonk)
+
+    def test_parti_alani_bundle_dolu_ve_bos(self):
+        s = api.get_production_entries("2026-10-01", "2026-10-31")
+        parcalar = {x["stock_entry_item"]: x["parti"] for x in s["satirlar"]}
+        self.assertEqual(parcalar["aaa111"], "MMK 0028-2026/3, MMK 0028-2026/4")
+        self.assertEqual(parcalar["bbb222"], "")        # bundle yok -> ""
+
+    def test_mevcut_anahtarlar_degismez(self):
+        s = api.get_production_entries("2026-10-01", "2026-10-31")
+        satir = s["satirlar"][0]
+        for anahtar in ("stock_entry", "stock_entry_item", "posting_date",
+                        "item_code", "item_name", "uom", "stock_qty",
+                        "kg_katsayi", "kg", "katsayi_eksik", "hata",
+                        "haric", "maliyetlendi", "lcv"):
+            self.assertIn(anahtar, satir)
+        self.assertEqual(s["toplam_kg"], 9410.0)
+        self.assertEqual(s["satir_sayisi"], 2)
+
+    def test_parti_harita_tek_cagri_bos_bundle_haric(self):
+        api.get_production_entries("2026-10-01", "2026-10-31")
+        self.assertEqual(self.harita_cagri,
+                         [["SABB-0001"]])   # tek cagri, bos bundle aday DEGIL
+
+
+class TestPartiHarita(unittest.TestCase):
+    """_parti_harita: Serial and Batch Entry -> {bundle: 'P1, P2'} (tek sorgu)."""
+
+    def setUp(self):
+        self._eski = api.frappe.get_all
+        self.cagrilar = []
+
+        def sahte_get_all(doctype, filters=None, fields=None, **kw):
+            self.cagrilar.append((doctype, filters, fields, kw))
+            return [NS(parent="SABB-0001", batch_no="MMK 0028-2026/3"),
+                    NS(parent="SABB-0001", batch_no="MMK 0028-2026/3"),  # tekrar
+                    NS(parent="SABB-0001", batch_no="MMK 0028-2026/4"),
+                    NS(parent="SABB-0002", batch_no=None),               # bos
+                    NS(parent="SABB-0002", batch_no="YMŞ K2-2026/1")]
+
+        api.frappe.get_all = sahte_get_all
+
+    def tearDown(self):
+        api.frappe.get_all = self._eski
+
+    def test_birlesim_tekrarsiz_sirali(self):
+        h = api._parti_harita({"SABB-0002", "SABB-0001", ""})
+        self.assertEqual(h, {"SABB-0001": "MMK 0028-2026/3, MMK 0028-2026/4",
+                             "SABB-0002": "YMŞ K2-2026/1"})
+
+    def test_tek_sorgu_in_filtresi(self):
+        api._parti_harita({"SABB-0002", "SABB-0001"})
+        self.assertEqual(len(self.cagrilar), 1)          # satir basina sorgu YOK
+        doctype, filters, fields, _ = self.cagrilar[0]
+        self.assertEqual(doctype, "Serial and Batch Entry")
+        self.assertEqual(filters["parent"], ["in", ["SABB-0001", "SABB-0002"]])
+        self.assertEqual(fields, ["parent", "batch_no"])
+
+    def test_bos_kume_sorgusuz_bos(self):
+        self.assertEqual(api._parti_harita(set()), {})
+        self.assertEqual(api._parti_harita(None), {})
+        self.assertEqual(self.cagrilar, [])
+
+
+class TestPreviewPartiUyarisi(unittest.TestCase):
+    """preview: parti kapsamı uyarisi BLOKLAMAZ — 'uyarilar' listesinde doner."""
+
+    def setUp(self):
+        self._eski = {ad: getattr(api, ad) for ad in (
+            "_maliyet_dagitim_kayitlari", "_uretim_fisleri",
+            "_maliyetlenmis_harita", "_mukerrer_jeler",
+            "_kapi_zorunlu", "_onizleme_hesapla")}
+        self._eski_satirlar = api.parti_kapsami._satirlar_al
+        self.satirlar, self.kapsam_cagri = [], []
+        api._maliyet_dagitim_kayitlari = lambda ilk, son: []
+        api._uretim_fisleri = lambda ilk, son: []
+        api._maliyetlenmis_harita = lambda adlar: {}
+        api._mukerrer_jeler = lambda ilk, son: []
+        api._kapi_zorunlu = lambda *a, **k: {"durum": "TRANSFERRED"}
+        api._onizleme_hesapla = lambda *a, **k: {
+            "kalemler": [
+                {"stock_entry": "MAT-STE-2026-00801", "stock_entry_item": "aaa111"},
+                {"stock_entry": "MAT-STE-2026-00904", "stock_entry_item": "bbb222"},
+            ],
+            "ozet": {}}
+
+        def sahte_satirlar_al(adlar):
+            self.kapsam_cagri.append(sorted(adlar))
+            return list(self.satirlar)
+
+        api.parti_kapsami._satirlar_al = sahte_satirlar_al
+
+    def tearDown(self):
+        for ad, fonk in self._eski.items():
+            setattr(api, ad, fonk)
+        api.parti_kapsami._satirlar_al = self._eski_satirlar
+
+    def test_uyari_eklenir_bloklamaz(self):
+        self.satirlar = [
+            _partisiz_satir(stock_entry="MAT-STE-2026-00801", item_code="AMB 0002"),
+            _partisiz_satir(stock_entry="MAT-STE-2026-00801", item_code="AMB 0081"),
+            _partisiz_satir(stock_entry="MAT-STE-2026-00904", item_code="AMB 0081",
+                            qty=5.0),
+        ]
+        s = api.preview(from_date="2026-10-01", to_date="2026-10-31")   # throw YOK
+        self.assertEqual(len(s["uyarilar"]), 1)
+        uyari = s["uyarilar"][0]
+        self.assertIn("3 tüketim satırı parti numarasız (2 kalem)", uyari)
+        self.assertIn("LCV onayı bu fişlerde hata verir", uyari)
+        self.assertIn("MAT-STE-2026-00801", uyari)       # fis adlari
+        self.assertIn("MAT-STE-2026-00904", uyari)
+        self.assertEqual(s["parti_uyari"], uyari)        # JS md-parti-uyari bloğu
+
+    def test_uyari_kalemler_fislerinden_hesaplanir(self):
+        api.preview(from_date="2026-10-01", to_date="2026-10-31")
+        self.assertEqual(self.kapsam_cagri,
+                         [["MAT-STE-2026-00801", "MAT-STE-2026-00904"]])
+
+    def test_kapsam_tamamda_uyari_yok(self):
+        s = api.preview(from_date="2026-10-01", to_date="2026-10-31")
+        self.assertEqual(s["uyarilar"], [])
+        self.assertEqual(s["parti_uyari"], "")
+
+
+class TestCreateLcvPartiKapsami(unittest.TestCase):
+    """create_lcv: parti kapsamı eksikse LCV taslağı OLUŞMADAN throw (yazma yok)."""
+
+    class _KalemliMd:
+        """Maliyet Dagitim muadili — insert/save/submit izleri yazma sayaci."""
+
+        def __init__(self):
+            self.__dict__["_alanlar"] = {
+                "name": "MDA-2026-0134", "company": "Furisan Gıda Sanayi",
+                "period_from": "2026-10-01", "period_to": "2026-10-31",
+                "mikro_yevmiye_no": None, "lcv": None, "status": "LCV Draft",
+                "kalem": [{"stock_entry": "MAT-STE-2026-00801",
+                           "stock_entry_item": "aaa111"},
+                          {"stock_entry": "MAT-STE-2026-00904",
+                           "stock_entry_item": "bbb222"}],
+                "haric": [], "repost": []}
+            self.__dict__["yazma"] = []
+
+        def insert(self, ignore_permissions=False):
+            self.__dict__["yazma"].append("insert")
+            return self
+
+        def save(self):
+            self.__dict__["yazma"].append("save")
+
+        def submit(self):
+            self.__dict__["yazma"].append("submit")
+
+        def get(self, anahtar, varsayilan=None):
+            return self.__dict__["_alanlar"].get(anahtar, varsayilan)
+
+        def __getattr__(self, anahtar):
+            try:
+                return self.__dict__["_alanlar"][anahtar]
+            except KeyError:
+                raise AttributeError(anahtar)
+
+    def setUp(self):
+        from yls_sayim.yelsoft_sym import lcv_olustur
+        self.lcv_olustur = lcv_olustur
+        self._eski_frappe = api.frappe
+        self._eski = {ad: getattr(api, ad) for ad in
+                      ("_cakisma_zorunlu", "_kapi_zorunlu", "_repost_engeli")}
+        self._eski_satirlar = api.parti_kapsami._satirlar_al
+        self._eski_taslak = lcv_olustur.lcv_taslak
+        self.olaylar, self.satirlar, self.kapsam_cagri = [], [], []
+        self.md = self._KalemliMd()
+        self.get_doc_cagri = []
+        sahte = types.SimpleNamespace()
+        sahte.throw = lambda msg, exc=Exception: (_ for _ in ()).throw(exc(msg))
+        sahte.has_permission = lambda *a, **k: True
+        sahte.db = types.SimpleNamespace(sql=lambda *a, **k: [])
+
+        def sahte_get_doc(*args):
+            self.get_doc_cagri.append(args)
+            self.assertNotIsInstance(args[0], dict,
+                                     "belge OLUŞTURMA olmamali")
+            return self.md
+
+        sahte.get_doc = sahte_get_doc
+        api.frappe = sahte
+        api._cakisma_zorunlu = lambda *a, **k: None
+        api._kapi_zorunlu = lambda *a, **k: {"durum": "TRANSFERRED"}
+        api._repost_engeli = lambda *a, **k: None
+
+        def sahte_satirlar_al(adlar):
+            self.kapsam_cagri.append(sorted(adlar))
+            return list(self.satirlar)
+
+        api.parti_kapsami._satirlar_al = sahte_satirlar_al
+
+        def sahte_taslak(ad, dryrun=False):
+            self.olaylar.append(("taslak", ad))
+            return {"islem": "taslak", "lcv": "MAT-LCV-2026-00009",
+                    "status": "LCV Draft"}
+
+        lcv_olustur.lcv_taslak = sahte_taslak
+
+    def tearDown(self):
+        self.lcv_olustur.lcv_taslak = self._eski_taslak
+        api.parti_kapsami._satirlar_al = self._eski_satirlar
+        for ad, fonk in self._eski.items():
+            setattr(api, ad, fonk)
+        api.frappe = self._eski_frappe
+
+    def test_eksik_partide_taslak_yok_yazma_yok(self):
+        self.satirlar = [_partisiz_satir(stock_entry="MAT-STE-2026-00801",
+                                         item_code="AMB 0002")]
+        with self.assertRaises(Exception) as y:
+            api.create_lcv(name="MDA-2026-0134")
+        mesaj = str(y.exception)
+        self.assertIn("parti numarasız", mesaj)          # anlasilir hata
+        self.assertIn("MAT-STE-2026-00801", mesaj)
+        self.assertEqual(self.olaylar, [], "LCV taslağı OLUŞMAMALI")
+        self.assertEqual(self.md.yazma, [])              # insert/save/submit YOK
+
+    def test_kapsam_tamamda_taslak_olusur_denetim_once(self):
+        s = api.create_lcv(name="MDA-2026-0134")
+        self.assertEqual([o[0] for o in self.olaylar], ["taslak"])
+        self.assertEqual(s["lcv"], "MAT-LCV-2026-00009")
+        self.assertEqual(self.kapsam_cagri,
+                         [["MAT-STE-2026-00801", "MAT-STE-2026-00904"]],
+                         "denetim kalem satirlarindaki fis adlarindan yapilir")
+
+    def test_denetim_lcv_taslagindan_once_kodda(self):
+        govde = _govde("create_lcv")
+        self.assertIn("parti_kapsami.kapsam_dogrula(", govde)
+        self.assertLess(govde.index("kapsam_dogrula("),
+                        govde.index("lcv_taslak("),
+                        "denetim LCV taslağından ÖNCE olmali")
+
+    def test_create_snapshot_kapsam_denetimi_yapmaz(self):
+        """Snapshot yazmak zararsiz — kapsam denetimi BLOKLAMAZ (yalniz uyarir)."""
+        self.assertNotIn("kapsam_dogrula(", _govde("create_snapshot"))
+
+
+class TestJsPartiKaynak(unittest.TestCase):
+    """JS/HTML kaynak denetimi: Parti kolonu (10 kolon) + md-parti-uyari blogu."""
+
+    def _js(self):
+        with open(JS_YOLU, encoding="utf-8") as f:
+            return f.read()
+
+    def _html(self):
+        with open(HTML_YOLU, encoding="utf-8") as f:
+            return f.read()
+
+    def test_uretim_tablosu_parti_kolonu(self):
+        html = self._html()
+        self.assertIn("<th>Parti</th>", html)            # thead
+        self.assertIn('colspan="6">TOPLAM', html)        # tfoot: 6 + 4 = 10 kolon
+        js = self._js()
+        self.assertIn('(s.parti ? esc(s.parti) : "—")', js)   # tbody + bos = "—"
+        self.assertIn('colspan="10"', js)                # bos satir 10 kolon
+
+    def test_parti_uyari_blogu_sari(self):
+        html = self._html()
+        self.assertIn('id="md-parti-uyari"', html)
+        self.assertIn('md-uyari md-uyari-sari" id="md-parti-uyari"', html)
+        js = self._js()
+        self.assertIn("md-parti-uyari", js)
+        self.assertIn("parti_uyari", js)
+
+    def test_uretim_ve_onizleme_yaniti_uyariyi_oraya_yazar(self):
+        js = self._js()
+        self.assertLess(js.index("function partiUyariYaz"),
+                        js.index("uretimBaz(m)"))
+        self.assertLess(js.index("uretimBaz(m)"),
+                        js.index("partiUyariYaz(m.parti_uyari"),
+                        "uretimBaz yanitindaki uyari md-parti-uyari'ya yazilir")
+        self.assertIn("partiUyariYaz(r.message.parti_uyari",
+                      js)                                  # onizleme yaniti da
 
 
 if __name__ == "__main__":

@@ -44,6 +44,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	var $kapiDurum = page.body.find("#md-kapi-durum");
 	var $katsayiUyari = page.body.find("#md-katsayi-uyari");
 	var $kapsamUyari = page.body.find("#md-kapsam-uyari");
+	var $partiUyari = page.body.find("#md-parti-uyari");
 	var $btnOnizleme = page.body.find("#md-btn-onizleme");
 	var $onizlemeSatirlar = page.body.find("#md-onizleme-satirlar");
 	var $onizlemeUyari = page.body.find("#md-onizleme-uyari");
@@ -347,6 +348,16 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 		uretimYukle();
 	});
 
+	// Parti kapsamı uyarısı — kendi sarı bloğunda (get_production_entries ve
+	// preview yanitlarindaki 'parti_uyari' metni buraya yazilir; bosken gizli).
+	function partiUyariYaz(metin) {
+		if (metin) {
+			$partiUyari.text("Dikkat: " + String(metin)).show();
+		} else {
+			$partiUyari.hide().empty();
+		}
+	}
+
 	function uretimBaz(m) {
 		// ust ozet: toplam kg + fis sayisi + Repack/haric bilgisi (notr bilgi satirlari)
 		$uretimOzet.text(
@@ -367,6 +378,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 				"<td>" + esc(s.posting_date) + "</td>" +
 				"<td>" + esc(s.item_code) + "</td>" +
 				"<td>" + esc(s.item_name) + "</td>" +
+				"<td>" + (s.parti ? esc(s.parti) : "—") + "</td>" +
 				"<td>" + esc(s.uom) + "</td>" +
 				'<td class="md-sag">' + sayi(s.stock_qty) + '</td>' +
 				'<td class="md-sag">' + (s.kg_katsayi === null || s.kg_katsayi === undefined ? "—" : sayi(s.kg_katsayi)) + '</td>' +
@@ -375,8 +387,11 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 				encodeURIComponent(s.stock_entry_item) + '">Sil</button></td>' +
 				"</tr>";
 		});
-		if (!(m.satirlar || []).length) html = '<tr><td colspan="9">Kayıt yok</td></tr>';
+		if (!(m.satirlar || []).length) html = '<tr><td colspan="10">Kayıt yok</td></tr>';
 		$uretimSatirlar.html(html);
+
+		// parti kapsamı uyarısı (BLOKLAMAZ) kendi sarı bloğunda
+		partiUyariYaz(m.parti_uyari || "");
 
 		// GÖREV B: hariç tutulanlar listesi + nötr gösterge
 		haricTablosu(m);
@@ -477,8 +492,12 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 					return;
 				}
 				onizlemeTablo(r.message.kalemler || []);
+				// parti kapsamı uyarısı kendi sarı bloğunda gösterilir
+				partiUyariYaz(r.message.parti_uyari || "");
 				// Task 6.2: maliyetlenmis fis uyarisi BLOKLAMAZ — sarı kutuda listelenir
-				var uyarilar = r.message.uyarilar || [];
+				var uyarilar = $.grep(r.message.uyarilar || [], function (u) {
+					return u !== r.message.parti_uyari;   // parti uyari ayri blokta
+				});
 				if (uyarilar.length) {
 					var h = "";
 					$.each(uyarilar, function (_, u) {

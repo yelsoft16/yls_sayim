@@ -36,7 +36,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
 
-from yls_sayim.yelsoft_sym import je_kapisi, mikro_okuma
+from yls_sayim.yelsoft_sym import je_kapisi, mikro_okuma, parti_kapsami
 from yls_sayim.yelsoft_sym.kg_havuzu import allocate, to_kg
 
 # Kapsam: yalniz 720 (iscilik) ve 730 (genel uretim). 770 ve digerleri
@@ -210,14 +210,19 @@ def _uretim_fisleri(ilk, son):
 
 
 def _uretim_satirlari(se_adlari):
-    """Secili fislerin yalniz is_finished_item=1 child satirlari (child ad korunur)."""
+    """Secili fislerin yalniz is_finished_item=1 child satirlari (child ad korunur).
+
+    serial_and_batch_bundle da okunur: 'parti' alani bu bundle uzerinden
+    kurulur (tek sorgu, bkz. _parti_harita).
+    """
     if not se_adlari:
         return []
     kayitlar = frappe.get_all(
         "Stock Entry Detail",
         filters={"parenttype": "Stock Entry", "parent": ["in", sorted(se_adlari)],
                  "docstatus": 1, "is_finished_item": 1},
-        fields=["name", "parent", "item_code", "item_name", "uom", "qty"],
+        fields=["name", "parent", "item_code", "item_name", "uom", "qty",
+                "serial_and_batch_bundle"],
         order_by="parent asc, name asc",
         limit_page_length=0,
     )
@@ -228,6 +233,7 @@ def _uretim_satirlari(se_adlari):
         "item_name": k.item_name,
         "uom": k.uom,
         "stock_qty": (float(k.qty) if k.qty is not None else None),
+        "serial_and_batch_bundle": (k.serial_and_batch_bundle or ""),
     } for k in kayitlar]
 
 
@@ -292,6 +298,34 @@ def _kg_katsayilari(item_kodlari):
     )
     return {k.parent: k.conversion_factor for k in kayitlar}
 
+def _parti_harita(bundle_adlari):
+    """{bundle: "P1, P2"} — Serial and Batch Entry.batch_no degerleri (TEK sorgu).
+
+    Cikti satirinin serial_and_batch_bundle'i uzerinden PARTI adlari okunur;
+    tek bundle'da birden cok parti olabilir (virgulle birlesir, tekrarlar
+    atlanir). Bundle'siz satir icin 'parti' alani "" kalir. Salt okunur.
+    """
+    adlar = sorted({str(b) for b in bundle_adlari or () if str(b or "").strip()})
+    if not adlar:
+        return {}
+    kayitlar = frappe.get_all(
+        "Serial and Batch Entry",
+        filters={"parenttype": "Serial and Batch Bundle",
+                 "parent": ["in", adlar]},
+        fields=["parent", "batch_no"],
+        order_by="parent asc, idx asc, name asc",
+        limit_page_length=0,
+    )
+    parcalar = {}
+    for k in kayitlar:
+        parti = str(k.batch_no or "").strip()
+        if not parti:
+            continue
+        grup = parcalar.setdefault(str(k.parent), [])
+        if parti not in grup:
+            grup.append(parti)
+    return {b: ", ".join(g) for b, g in parcalar.items()}
+
 # Task 6.2 gosterge dikişleri — hepsi SALT OKUNUR.
 
 def _maliyet_dagitim_kayitlari(ilk, son):
@@ -311,17 +345,21 @@ def _maliyet_dagitim_kayitlari(ilk, son):
     )
 
 def _maliyetlenmis_harita(se_adlari):
-    """{stock_entry: {"lcv", "lcv_docstatus"}} — docstatus<2 LCV'lerde gecen fisler.
+    """{stock_entry: {"lcv", "lcv_docstatus"}} — ONAYLI (docstatus=1) LCV'lerde gecen fisler.
 
-    Bag: Landed Cost Purchase Receipt child satiri (receipt_document_type=
-    'Stock Entry' + receipt_document = SE adi). Salt okunur.
+    "Maliyetlendi" = fis ONAYLI bir LCV'ye bagli. TASLAK LCV maliyetlenmis
+    sayilmaz: taslagin stok/GL etkisi yoktur, taslagi olan fis listeden
+    dusmemelidir (aksi halde kullanici kendi taslagi yuzunden uretim
+    satirlarini goremez). Bag: Landed Cost Purchase Receipt child satiri
+    (receipt_document_type='Stock Entry' + receipt_document = SE adi).
+    Salt okunur.
     """
     adlar = sorted({str(s) for s in se_adlari or ()})
     if not adlar:
         return {}
     lcver = frappe.get_all(
         "Landed Cost Voucher",
-        filters={"docstatus": ["<", 2]},
+        filters={"docstatus": 1},
         fields=["name", "docstatus"],
         limit_page_length=0,
     )
@@ -447,11 +485,19 @@ def get_production_entries(from_date, to_date, dahil_et=None, haric=None):
     stock_entry_item SESSIZCE YUTULMAZ: 'haric_tanimsiz' + 'haric_uyarilar'
     alanlarinda acikca doner.
 
+    GÖREV (parti numarasi): her satir 'parti' alani tasir — cikti satirinin
+    serial_and_batch_bundle'i uzerinden Serial and Batch Entry.batch_no
+    degerleri virgulle birlesir (tek bundle'da birden cok parti olabilir,
+    TEK sorgu — bkz. _parti_harita); bundle'siz satirda "" . Ek olarak donem
+    seciminin parti kapsamı 'parti_uyari' metninde doner (BLOKLAMAZ — LCV
+    onayi oncesi parti_kapsami.kapsam_dogrula BLOKLAR). Mevcut anahtarlar ve
+    sayilar DEGISMEZ.
+
     Yanit: satirlar (stock_entry, stock_entry_item, posting_date, item_code,
-    item_name, uom, stock_qty, kg_katsayi, kg, haric, maliyetlendi, lcv),
+    item_name, uom, stock_qty, kg_katsayi, kg, parti, haric, maliyetlendi, lcv),
     toplam_kg, haric_satirlar, haric_kg, haric_satir_sayisi, haric_tanimsiz,
-    haric_uyarilar, katsayi_eksik, hatalar, haric_maliyetlenmis, fis/satir
-    sayilari (manufacture/secilen/repack/haric_fis/kapsam_disi_satir).
+    haric_uyarilar, katsayi_eksik, hatalar, haric_maliyetlenmis, parti_uyari,
+    fis/satir sayilari (manufacture/secilen/repack/haric_fis/kapsam_disi_satir).
     """
     frappe.has_permission("Maliyet Dagitim", "read", throw=True)
     ilk, son = _tarih_al(from_date, "from_date"), _tarih_al(to_date, "to_date")
@@ -462,6 +508,10 @@ def get_production_entries(from_date, to_date, dahil_et=None, haric=None):
     tarihler = {f.name: str(f.posting_date) for f in fisler}
     ham_satirlar = _uretim_satirlari(tarihler.keys())
     kg_katsayilari = _kg_katsayilari(s["item_code"] for s in ham_satirlar)
+    bundle_adlari = {str(h.get("serial_and_batch_bundle") or "").strip()
+                     for h in ham_satirlar}
+    bundle_adlari.discard("")
+    parti_harita = _parti_harita(bundle_adlari)      # TEK sorgu (satir basina YOK)
     maliyetlenmis = _maliyetlenmis_harita(tarihler.keys())
     dahil = _onay_bayragi(dahil_et)
     haric_kume = _haric_kumesi(haric)
@@ -473,6 +523,8 @@ def get_production_entries(from_date, to_date, dahil_et=None, haric=None):
     for ham in ham_satirlar:
         ham = dict(ham, posting_date=tarihler.get(ham["stock_entry"], ""))
         satir = _uretim_satiri_hesapla(ham, kg_katsayilari)
+        satir["parti"] = parti_harita.get(          # bundle -> parti ad(lar)i
+            str(ham.get("serial_and_batch_bundle") or "").strip(), "")
         gorulen_adlar.add(str(satir["stock_entry_item"]))
         bilgi = maliyetlenmis.get(satir["stock_entry"])
         satir["maliyetlendi"] = bilgi is not None
@@ -504,6 +556,7 @@ def get_production_entries(from_date, to_date, dahil_et=None, haric=None):
 
     secilen_fisler = {s["stock_entry"] for s in satirlar}
     repack_fis, repack_satir = _repack_sayilari(ilk, son)
+    parti_uyari = parti_kapsami.uyari_metni(sorted(secilen_fisler))  # BLOKLAMAZ
 
     return {
         "from_date": str(ilk),
@@ -519,6 +572,7 @@ def get_production_entries(from_date, to_date, dahil_et=None, haric=None):
         "katsayi_eksik": katsayi_eksik,
         "hatalar": hatalar,
         "haric_maliyetlenmis": haric_maliyetlenmis,
+        "parti_uyari": parti_uyari,
         "maliyetlenmis_fis_sayisi": len(
             {s["stock_entry"] for s in haric_maliyetlenmis}
             | {s["stock_entry"] for s in satirlar if s["maliyetlendi"]}),
@@ -1006,6 +1060,11 @@ def preview(name=None, from_date=None, to_date=None, dahil_et=None, haric=None):
     Kapi gecerse _onizleme_hesapla kalem satirlarini (stock_entry,
     stock_entry_item, item_code, item_name, uom, stock_qty, kg_katsayi, kg,
     pay_720, pay_730, pay_total) ve ozeti doner.
+    GÖREV (parti kapsamı): kalem satirlarindaki fislerin parti kapsamı
+    denetlenir; eksikse 'uyarilar' listesine BLOKLAMAYAN uyari eklenir ve
+    'parti_uyari' alaninda ayni metin doner (ekran md-parti-uyari blogunda
+    gosterir). LCV onayi (create_lcv) ayni kapsamda BLOKLAR — parti_kapsami
+    .kapsam_dogrula.
     """
     frappe.has_permission("Maliyet Dagitim", "read", throw=True)
     company, ilk, son = _donem_al(name, from_date, to_date)
@@ -1013,6 +1072,9 @@ def preview(name=None, from_date=None, to_date=None, dahil_et=None, haric=None):
     _cakisma_zorunlu(company, ilk, son, haric_name=name)   # ortak blokaj
     gate = _kapi_zorunlu(company, ilk, son)
     sonuc = _onizleme_hesapla(company, ilk, son, dahil_et=dahil_et, haric=haric)
+    fis_adlari = sorted({str(k.get("stock_entry") or "").strip()
+                         for k in (sonuc.get("kalemler") or [])} - {""})
+    parti_uyari = parti_kapsami.uyari_metni(fis_adlari)   # BLOKLAMAZ
     uyarilar = []
     if kapsam["maliyetlenmis_fisler"] and not _onay_bayragi(dahil_et):
         uyarilar.append(
@@ -1020,8 +1082,11 @@ def preview(name=None, from_date=None, to_date=None, dahil_et=None, haric=None):
             + ", ".join("%s (%s)" % (f["stock_entry"], f["lcv"])
                         for f in kapsam["maliyetlenmis_fisler"])
             + " — dağıtıma almak için dahil_et=1")
+    if parti_uyari:
+        uyarilar.append(parti_uyari)
     uyarilar.extend(sonuc.get("haric_uyarilar") or [])
     sonuc["uyarilar"] = uyarilar
+    sonuc["parti_uyari"] = parti_uyari
     sonuc["kapi"] = gate
     return sonuc
 
@@ -1054,6 +1119,12 @@ def create_snapshot(name=None, from_date=None, to_date=None, haric=None):
         ad, dryrun=os.environ.get("MALIYET_DRYRUN") == "1", haric=haric)
 
 
+def _kalem_fisleri(md):
+    """Snapshot kalem satirlarindaki uretim fis adlari (tekil, sirali)."""
+    return sorted({str(_satir_deger(s, "stock_entry") or "").strip()
+                   for s in (md.get("kalem") or [])} - {""})
+
+
 @frappe.whitelist()
 def create_lcv(name=None, from_date=None, to_date=None, onay_direct=0):
     """Landed Cost Voucher TASLAGI — Task 5.1-B; onay_direct=1 → ONAY (Task 5.2).
@@ -1064,6 +1135,14 @@ def create_lcv(name=None, from_date=None, to_date=None, onay_direct=0):
     ('Kalem satırı yok; LCV taslağı için önce snapshot alınmalı') —
     OTOMATİK SNAPSHOT ATILMAZ (önce create_snapshot adımı). name ilk
     parametre (geriye uyumlu).
+
+    GÖREV (parti kapsamı): LCV taslağı OLUŞTURULMADAN ÖNCE kalem
+    satirlarindaki kaynak fislerin parti kapsamı parti_kapsami.kapsam_dogrula
+    ile denetlenir; eksikse TEK ve anlaşılır mesajla throw ve HIC yazma
+    yapılmaz (belge olusmaz, onay yoktur). Böylece ERPNext'in submit anındaki
+    ham 'Serial No / Batch No are mandatory' hatası kullanıcıya ulaşmaz; hata
+    ekranda 'LCV oluştur' düğmesinin mevcut hata yoluyla (msgprint) görünür.
+    create_snapshot BLOKLANMAZ — snapshot yazmak zararsızdır.
 
     onay_direct=0 (varsayilan): yalniz taslak (docstatus 0, submit YOK) —
     Task 5.1-B davranisi aynen korunur.
@@ -1102,6 +1181,7 @@ def create_lcv(name=None, from_date=None, to_date=None, onay_direct=0):
     _repost_engeli(md)                        # Task 5.4: kuyruk kapaliyken onay YOK
     if not (md.get("kalem") or []):
         frappe.throw("Kalem satırı yok; LCV taslağı için önce snapshot alınmalı")
+    parti_kapsami.kapsam_dogrula(_kalem_fisleri(md))   # parti kapsamı: eksikse throw
     kuru = os.environ.get("MALIYET_DRYRUN") == "1"
     from yls_sayim.yelsoft_sym import lcv_olustur
     if not onay:
