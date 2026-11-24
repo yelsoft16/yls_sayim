@@ -16,6 +16,13 @@ isaretlenir ve yanitta acikca doner — sessiz 1.0 varsayimi YASAK. to_kg
 katsayi eksikse ValueError atar; API bunu yakalayip satiri "hatalar"
 listesine koyar, cagriyi cokertmez.
 
+Task 6.2: kapsam_durumu(from_date, to_date) — cakisan donem / mukerrer JE /
+maliyetlenmis fis gostergeleri (SALT OKUNUR). get_production_entries her
+satirda 'maliyetlendi' + 'lcv' tasir; maliyetlenmis (docstatus<2 LCV'li)
+fisler varsayilan olarak dagitima ALINMAZ (dahil_et=1 ile alinir). preview
+kismi cakismada DURUR (frappe.throw); maliyetlenmis fis yalniz 'uyarilar'
+listesi doner, bloklamaz.
+
 Degismez kurallar (plan §1.5):
 - Mikro'ya yazma YOK; bu modulde yazma fiili ve commit bulunmaz.
 - Her whitelisted metot frappe.has_permission(..., throw=True) ile acilir
@@ -37,6 +44,8 @@ from yls_sayim.yelsoft_sym.kg_havuzu import allocate, to_kg
 # (790, 153, ...) bu iki onek disinda oldugu icin sert dislanir.
 KAPSAM_ONEKLERI = ("720", "730")
 HARIC_ONEKLER = ("770",)  # ozellikle 770: kapsam disi giderler
+# Varsayilan sirket — _donem_al ve kapsam_durumu period_key'i ortak uretir.
+VARSAYILAN_COMPANY = "Furisan Gıda Sanayi"
 KURUS = Decimal("0.01")
 KG_ONEDALIK = 3
 
@@ -271,6 +280,76 @@ def _kg_katsayilari(item_kodlari):
     )
     return {k.parent: k.conversion_factor for k in kayitlar}
 
+# Task 6.2 gosterge dikişleri — hepsi SALT OKUNUR.
+
+def _maliyet_dagitim_kayitlari(ilk, son):
+    """Donemle KESISEN (kismi cakisma dahil) docstatus<2 Maliyet Dagitim kayitlari.
+
+    Kesisim kosulu: period_from <= son VE period_to >= ilk. Salt okunur.
+    """
+    return frappe.get_all(
+        "Maliyet Dagitim",
+        filters={"docstatus": ["<", 2],
+                 "period_from": ["<=", str(son)],
+                 "period_to": [">=", str(ilk)]},
+        fields=["name", "company", "period_from", "period_to",
+                "period_key", "status", "lcv"],
+        order_by="period_from asc, name asc",
+        limit_page_length=0,
+    )
+
+def _maliyetlenmis_harita(se_adlari):
+    """{stock_entry: {"lcv", "lcv_docstatus"}} — docstatus<2 LCV'lerde gecen fisler.
+
+    Bag: Landed Cost Purchase Receipt child satiri (receipt_document_type=
+    'Stock Entry' + receipt_document = SE adi). Salt okunur.
+    """
+    adlar = sorted({str(s) for s in se_adlari or ()})
+    if not adlar:
+        return {}
+    lcver = frappe.get_all(
+        "Landed Cost Voucher",
+        filters={"docstatus": ["<", 2]},
+        fields=["name", "docstatus"],
+        limit_page_length=0,
+    )
+    if not lcver:
+        return {}
+    durum = {str(l.name): int(l.docstatus) for l in lcver}
+    satirlar = frappe.get_all(
+        "Landed Cost Purchase Receipt",
+        filters={"parenttype": "Landed Cost Voucher",
+                 "parent": ["in", sorted(durum)],
+                 "receipt_document_type": "Stock Entry",
+                 "receipt_document": ["in", adlar]},
+        fields=["parent", "receipt_document"],
+        limit_page_length=0,
+    )
+    return {str(s.receipt_document): {"lcv": str(s.parent),
+                                      "lcv_docstatus": durum[str(s.parent)]}
+            for s in satirlar}
+
+def _mukerrer_jeler(ilk, son):
+    """Donemde 720 satiri iceren docstatus<2 JE'ler (mukerrer aktarim gostergesi).
+
+    Tespit JE Account satirlarindan (Account.account_number 720*) yapilir;
+    GL satiri olmayan TASLAKLAR da listelenir (gl_rows=0). Salt okunur.
+    """
+    jel = frappe.get_all(
+        "Journal Entry",
+        filters={"docstatus": ["<", 2],
+                 "posting_date": ["between", [str(ilk), str(son)]]},
+        fields=["name", "docstatus"],
+        order_by="posting_date asc, name asc",
+        limit_page_length=0,
+    )
+    if not jel:
+        return []
+    net720 = je_kapisi._je_720_netleri([j.name for j in jel])
+    return [{"name": str(j.name), "docstatus": int(j.docstatus),
+             "gl_rows": je_kapisi._gl_satir(j.name)}
+            for j in jel if net720[j.name][1] > 0]
+
 # Dönem kilidi sorgusu (ret bulgusu Ö2). Salt okunur + satır kilidi:
 #   SELECT name FROM `tabMaliyet Dagitim` WHERE period_key=%s FOR UPDATE NOWAIT
 KILIT_SORGUSU = ("SELECT name FROM `tabMaliyet Dagitim` WHERE period_key=%s "
@@ -335,16 +414,20 @@ def get_source(from_date, to_date):
 
 
 @frappe.whitelist()
-def get_production_entries(from_date, to_date):
+def get_production_entries(from_date, to_date, dahil_et=None):
     """Uretim fisleri (kg havuzu) secimi — docstatus=1 Manufacture, bitmis urun satirlari.
 
     Repack fisleri listelenmez (sayilari yanitta "repack_*" alanlarinda kanit
     olarak doner). Her satirda child satir adi (stock_entry_item) korunur.
     Katsayi eksik satirlar 'katsayi_eksik' + 'hatalar' alanlarinda acikca doner;
     kg hesaplanamayan satir cagriyi cokertmez.
+    Task 6.2: her satir 'maliyetlendi' (bool) + 'lcv' tasir. Maliyetlenmis
+    (docstatus<2 LCV'de gecen) fisler VARSAYILAN olarak dagitima ALINMAZ ve
+    'haric_maliyetlenmis' listesinde doner; dahil_et=1 ile satirlara katilir.
     Yanit: satirlar (stock_entry, stock_entry_item, posting_date, item_code,
-    item_name, uom, stock_qty, kg_katsayi, kg), toplam_kg, katsayi_eksik,
-    hatalar, fis/satir sayilari (manufacture/secilen/repack/haric).
+    item_name, uom, stock_qty, kg_katsayi, kg, maliyetlendi, lcv), toplam_kg,
+    katsayi_eksik, hatalar, haric_maliyetlenmis, fis/satir sayilari
+    (manufacture/secilen/repack/haric).
     """
     frappe.has_permission("Maliyet Dagitim", "read", throw=True)
     ilk, son = _tarih_al(from_date, "from_date"), _tarih_al(to_date, "to_date")
@@ -355,12 +438,20 @@ def get_production_entries(from_date, to_date):
     tarihler = {f.name: str(f.posting_date) for f in fisler}
     ham_satirlar = _uretim_satirlari(tarihler.keys())
     kg_katsayilari = _kg_katsayilari(s["item_code"] for s in ham_satirlar)
+    maliyetlenmis = _maliyetlenmis_harita(tarihler.keys())
+    dahil = _onay_bayragi(dahil_et)
 
-    satirlar, katsayi_eksik, hatalar = [], [], []
+    satirlar, haric_maliyetlenmis, katsayi_eksik, hatalar = [], [], [], []
     toplam_kg = 0.0
     for ham in ham_satirlar:
         ham = dict(ham, posting_date=tarihler.get(ham["stock_entry"], ""))
         satir = _uretim_satiri_hesapla(ham, kg_katsayilari)
+        bilgi = maliyetlenmis.get(satir["stock_entry"])
+        satir["maliyetlendi"] = bilgi is not None
+        satir["lcv"] = bilgi["lcv"] if bilgi else None
+        if satir["maliyetlendi"] and not dahil:
+            haric_maliyetlenmis.append(satir)   # kural: maliyetlenmis dagitilmez
+            continue
         satirlar.append(satir)
         if satir["katsayi_eksik"]:
             katsayi_eksik.append(satir)
@@ -380,6 +471,11 @@ def get_production_entries(from_date, to_date):
         "toplam_kg": round(toplam_kg, KG_ONEDALIK),
         "katsayi_eksik": katsayi_eksik,
         "hatalar": hatalar,
+        "haric_maliyetlenmis": haric_maliyetlenmis,
+        "maliyetlenmis_fis_sayisi": len(
+            {s["stock_entry"] for s in haric_maliyetlenmis}
+            | {s["stock_entry"] for s in satirlar if s["maliyetlendi"]}),
+        "dahil_et": dahil,
         "manufacture_fis_sayisi": len(fisler),
         "secilen_fis_sayisi": len(secilen_fisler),
         "satir_sayisi": len(satirlar),
@@ -678,11 +774,11 @@ def _donem_al(name, from_date, to_date):
         return md.company, str(md.period_from)[:10], str(md.period_to)[:10]
     if not (from_date and to_date):
         frappe.throw("preview için name ya da from_date + to_date gerekir")
-    return "Furisan Gıda Sanayi", str(from_date)[:10], str(to_date)[:10]
+    return VARSAYILAN_COMPANY, str(from_date)[:10], str(to_date)[:10]
 
 
 def _onizleme_hesapla(company, ilk, son, pool_730_duzeltme=Decimal("0.00"),
-                      kaynak=None, uretim=None):
+                      kaynak=None, uretim=None, dahil_et=None):
     """KAPISIZ ic hesap (Task 3.3) — belge YAZMAZ, yalniz dagitim onizlemesi.
 
     get_source + get_production_entries ciktilari uzerinden 720 ve 730
@@ -695,10 +791,16 @@ def _onizleme_hesapla(company, ilk, son, pool_730_duzeltme=Decimal("0.00"),
     dusulur: havuz_730 = Mikro 730 neti - duzeltme; rapor 'pool_730'
     duzeltilmis (dagitilan) degerdir, 'pool_730_ham' Mikro netini korur.
     Varsayilan 0 = havuz oldugu gibi. kaynak/uretim onceden okunmus
-    ciktilar verilirse yeniden okunmaz (snapshot yazimi icin).
+    ciktilar verilirse yeniden okunmaz (snapshot yazimi icin). dahil_et
+    (Task 6.2) get_production_entries'e gecilir: maliyetlenmis fisler
+    varsayilan dagitilmez.
     """
     kaynak = get_source(ilk, son) if kaynak is None else kaynak
-    uretim = get_production_entries(ilk, son) if uretim is None else uretim
+    if uretim is None:
+        # dahil_et yalniz istendiginde gecilir (eski 2 parametreli cagri
+        # sekilleriyle geriye donuk uyum — Task 6.2).
+        uretim = (get_production_entries(ilk, son, dahil_et=dahil_et)
+                  if _onay_bayragi(dahil_et) else get_production_entries(ilk, son))
     sorunlu = {}
     for s in (uretim.get("katsayi_eksik") or []) + (uretim.get("hatalar") or []):
         sorunlu[id(s)] = s
@@ -757,19 +859,39 @@ def _onizleme_hesapla(company, ilk, son, pool_730_duzeltme=Decimal("0.00"),
 
 
 @frappe.whitelist()
-def preview(name=None, from_date=None, to_date=None):
+def preview(name=None, from_date=None, to_date=None, dahil_et=None):
     """Kapi + dagitim onizlemesi (Task 3.3) — HIC belge yazmaz.
 
     Kapı kuralı (Task 3.3): gate_state != 'TRANSFERRED' ise
     '720 kaynak fişi ERPNext'e aktarılmadan dağıtım yapılamaz' hatasi.
+    Task 6.2: DONEMLE CAKISAN (kismi cakisma dahil) baska bir Maliyet
+    Dagitim kaydi varsa yeni dagitim DURUR (frappe.throw). Maliyetlenmis
+    fis uyariyi BLOKLAMAZ — 'uyarilar' listesi doner, karar kullaniciya
+    aittir (dahil_et=1 ile dagitima alinabilir).
     Kapi gecerse _onizleme_hesapla kalem satirlarini (stock_entry,
     stock_entry_item, item_code, uom, stock_qty, kg_katsayi, kg, pay_720,
-    pay_730, pay_total) ve ozeti doner. Snapshot yazimi sonraki gorevde.
+    pay_730, pay_total) ve ozeti doner.
     """
     frappe.has_permission("Maliyet Dagitim", "read", throw=True)
     company, ilk, son = _donem_al(name, from_date, to_date)
+    kapsam = kapsam_durumu(ilk, son)                 # Task 6.2 gostergeleri
+    if kapsam["cakisan_donemler"]:
+        liste = "; ".join(
+            "%s (%s..%s, %s)" % (c["name"], c["period_from"], c["period_to"],
+                                 c["status"] or "-")
+            for c in kapsam["cakisan_donemler"])
+        frappe.throw("Dönemle çakışan Maliyet Dagitim kaydı var; kısmi "
+                     "çakışmada yeni dağıtım durdurulur: " + liste)
     gate = _kapi_zorunlu(company, ilk, son)
-    sonuc = _onizleme_hesapla(company, ilk, son)
+    sonuc = _onizleme_hesapla(company, ilk, son, dahil_et=dahil_et)
+    uyarilar = []
+    if kapsam["maliyetlenmis_fisler"] and not _onay_bayragi(dahil_et):
+        uyarilar.append(
+            "Maliyetlenmiş (LCV'li) fişler dağıtıma alınmadı: "
+            + ", ".join("%s (%s)" % (f["stock_entry"], f["lcv"])
+                        for f in kapsam["maliyetlenmis_fisler"])
+            + " — dağıtıma almak için dahil_et=1")
+    sonuc["uyarilar"] = uyarilar
     sonuc["kapi"] = gate
     return sonuc
 
@@ -810,3 +932,49 @@ def create_lcv(name):
     from yls_sayim.yelsoft_sym import lcv_olustur
     return lcv_olustur.lcv_taslak(
         name, dryrun=os.environ.get("MALIYET_DRYRUN") == "1")
+
+
+# ------------------------------- Faz 6 Task 6.2: cakisma/mukerrer gostergeleri
+
+@frappe.whitelist()
+def kapsam_durumu(from_date, to_date):
+    """Cakisma / mukerrer / maliyetlenmis fis gostergeleri — SALT OKUNUR.
+
+    Yanit (Task 6.2):
+    - ayni_donem: {var, name, status, lcv} — period_key'i birebir ayni
+      (company|from|to) Maliyet Dagitim kaydi (docstatus<2).
+    - cakisan_donemler: donemle KESISEN (kismi cakisma dahil), period_key'i
+      farkli, docstatus<2 kayitlar: {name, period_from, period_to, status, lcv}.
+    - maliyetlenmis_fisler: donemdeki Manufacture fislerinden docstatus<2
+      bir LCV'de gecenler: {stock_entry, lcv, lcv_docstatus}.
+    - mukerrer_je: donemde 720 satiri iceren docstatus<2 Journal Entry'ler:
+      {name, docstatus, gl_rows} — GL satiri 0 taslaklar da listelenir.
+    Yalniz okur; yazma/commit YOKTUR. Yetki: Maliyet Dagitim / read (throw).
+    """
+    frappe.has_permission("Maliyet Dagitim", "read", throw=True)
+    ilk, son = _tarih_al(from_date, "from_date"), _tarih_al(to_date, "to_date")
+    if son < ilk:
+        raise ValueError(f"tarih araligi ters: {ilk} .. {son}")
+
+    anahtar = "%s|%s|%s" % (VARSAYILAN_COMPANY, ilk, son)
+    ayni = {"var": False, "name": None, "status": None, "lcv": None}
+    cakisan = []
+    for k in _maliyet_dagitim_kayitlari(ilk, son):
+        if str(k.period_key) == anahtar:
+            if not ayni["var"]:
+                ayni = {"var": True, "name": k.name, "status": k.status,
+                        "lcv": k.lcv}
+            continue
+        cakisan.append({"name": k.name,
+                        "period_from": str(k.period_from)[:10],
+                        "period_to": str(k.period_to)[:10],
+                        "status": k.status, "lcv": k.lcv})
+
+    fisler = _maliyetlenmis_harita(f.name for f in _uretim_fisleri(ilk, son))
+    return {
+        "ayni_donem": ayni,
+        "cakisan_donemler": cakisan,
+        "maliyetlenmis_fisler": [{"stock_entry": se, **bilgi}
+                                 for se, bilgi in sorted(fisler.items())],
+        "mukerrer_je": _mukerrer_jeler(ilk, son),
+    }

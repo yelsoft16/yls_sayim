@@ -146,6 +146,15 @@ app_include_js = "/assets/yls_sayim/js/yls_sayim.js"
 # 	}
 # }
 
+# Faz 5 Task 5.3 (K1): Landed Cost Voucher mukerrer-onleme kancasi —
+# yalniz Furisan Manufacture Stock Entry LCV'lerinde calisir
+# (kapsam filtresi modulde: yelsoft_sym/lcv_kancasi.py -> kapsamda_mi).
+doc_events = {
+	"Landed Cost Voucher": {
+		"validate": "yls_sayim.yelsoft_sym.lcv_kancasi.mukerrer_lcv_dogrula",
+	},
+}
+
 # Scheduled Tasks
 # ---------------
 

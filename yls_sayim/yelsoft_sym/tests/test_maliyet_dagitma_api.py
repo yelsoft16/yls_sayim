@@ -112,7 +112,7 @@ class TestKaynakYetkiDenetimi(unittest.TestCase):
 
     def test_whitelist_kayitli(self):
         kaynak = _kaynak()
-        for ad in ("get_source", "get_production_entries"):
+        for ad in ("get_source", "get_production_entries", "kapsam_durumu"):
             self.assertIn("@frappe.whitelist()\ndef %s(" % ad, kaynak)
 
     def test_modulde_yazma_yok(self):
@@ -365,6 +365,7 @@ IZIN_ESLEME = {
     "preview": [("Maliyet Dagitim", "read")],
     "create_snapshot": [("Maliyet Dagitim", "write")],
     "create_lcv": [("Maliyet Dagitim", "write"), ("Landed Cost Voucher", "create")],
+    "kapsam_durumu": [("Maliyet Dagitim", "read")],
 }
 
 PTYPELER = ("read", "write", "create", "delete", "submit", "cancel", "amend",
@@ -481,6 +482,327 @@ class TestFaz7YetkiDocPerm(unittest.TestCase):
                         yasak.search(parca),
                         "%s mesajı kimlik/parola/URL içermemeli: %s"
                         % (ad, parca))
+
+    def test_kapsam_durumu_yetki_cagrisi_var(self):
+        govde = _govde("kapsam_durumu")
+        self.assertIn(YETKI_CAGRISI, govde)
+        self.assertLess(govde.index(YETKI_CAGRISI),
+                        govde.index("_maliyet_dagitim_kayitlari("),
+                        "yetki kontrolü veri okumadan once olmali")
+
+    def test_kapsam_durumu_salt_okunur(self):
+        """kapsam_durumu hic yazmaz: commit/DML/belge yazma fiili yok."""
+        govde = _govde("kapsam_durumu")
+        self.assertIsNone(re.search(r"\bfrappe\.db\.commit\b", govde))
+        self.assertIsNone(
+            re.search(r"\b(INSERT|UPDATE|DELETE|EXEC)\b", govde, re.IGNORECASE))
+        for yasak in (".save(", ".submit(", ".insert(", "set_value(",
+                      "get_doc(", "frappe.db.sql", "delete("):
+            self.assertNotIn(yasak, govde,
+                             "kapsam_durumu salt okunur olmalı: %s" % yasak)
+
+
+# ------------------------------------- Faz 6 Task 6.2: kapsam gostergeleri
+
+NS = types.SimpleNamespace
+MD_KEY = "Furisan Gıda Sanayi|2026-10-01|2026-10-31"
+
+
+def _md(**ek):
+    """Maliyet Dagitim kayit nesnesi (SimpleNamespace) — varsayilan donem Ekim."""
+    temel = {"name": "MD-2026-0001", "company": "Furisan Gıda Sanayi",
+             "period_from": "2026-10-01", "period_to": "2026-10-31",
+             "period_key": MD_KEY, "status": "Draft", "lcv": None}
+    temel.update(ek)
+    return NS(**temel)
+
+
+class TestKapsamDurumu(unittest.TestCase):
+    """Task 6.2: ayni donem / kismi cakisma / maliyetlenmis gosterge ucu."""
+
+    def setUp(self):
+        self._eski = {ad: getattr(api, ad) for ad in (
+            "_maliyet_dagitim_kayitlari", "_uretim_fisleri",
+            "_maliyetlenmis_harita", "_mukerrer_jeler")}
+        self.kayitlar, self.fisler, self.harita, self.jeler = [], [], {}, []
+        api._maliyet_dagitim_kayitlari = lambda ilk, son: self.kayitlar
+        api._uretim_fisleri = lambda ilk, son: self.fisler
+        api._maliyetlenmis_harita = lambda adlar: self.harita
+        api._mukerrer_jeler = lambda ilk, son: self.jeler
+
+    def tearDown(self):
+        for ad, fonk in self._eski.items():
+            setattr(api, ad, fonk)
+
+    def test_ayni_donem_tespiti_period_key_ile(self):
+        self.kayitlar = [_md(status="LCV Draft", lcv="MAT-LCV-2026-00001")]
+        s = api.kapsam_durumu("2026-10-01", "2026-10-31")
+        self.assertEqual(s["ayni_donem"],
+                         {"var": True, "name": "MD-2026-0001",
+                          "status": "LCV Draft", "lcv": "MAT-LCV-2026-00001"})
+        self.assertEqual(s["cakisan_donemler"], [])
+
+    def test_lcv_yoksa_bos_yapi(self):
+        s = api.kapsam_durumu("2026-10-01", "2026-10-31")
+        self.assertEqual(s["ayni_donem"],
+                         {"var": False, "name": None, "status": None,
+                          "lcv": None})
+        self.assertEqual(s["cakisan_donemler"], [])
+        self.assertEqual(s["maliyetlenmis_fisler"], [])
+        self.assertEqual(s["mukerrer_je"], [])
+
+    def test_cakisan_donem_kismi_cakisma_listelenir(self):
+        self.kayitlar = [_md(name="MD-EYLUL", period_from="2026-09-15",
+                             period_to="2026-10-05",
+                             period_key="Furisan Gıda Sanayi|2026-09-15|2026-10-05",
+                             status="Submitted", lcv="MAT-LCV-2026-00002")]
+        s = api.kapsam_durumu("2026-10-01", "2026-10-31")
+        self.assertFalse(s["ayni_donem"]["var"])
+        self.assertEqual(s["cakisan_donemler"],
+                         [{"name": "MD-EYLUL", "period_from": "2026-09-15",
+                           "period_to": "2026-10-05", "status": "Submitted",
+                           "lcv": "MAT-LCV-2026-00002"}])
+
+    def test_ayni_aralik_farkli_period_key_de_cakisan(self):
+        self.kayitlar = [_md(name="MD-DIGER", company="Baska A.S.",
+                             period_key="Baska A.S.|2026-10-01|2026-10-31")]
+        s = api.kapsam_durumu("2026-10-01", "2026-10-31")
+        self.assertFalse(s["ayni_donem"]["var"])
+        self.assertEqual([c["name"] for c in s["cakisan_donemler"]],
+                         ["MD-DIGER"])
+
+    def test_ayni_key_cakisan_listesine_dusmez(self):
+        self.kayitlar = [_md(), _md(name="MD-KASIM", period_from="2026-10-25",
+                                    period_to="2026-11-10",
+                                    period_key="Furisan Gıda Sanayi|2026-10-25|2026-11-10")]
+        s = api.kapsam_durumu("2026-10-01", "2026-10-31")
+        self.assertTrue(s["ayni_donem"]["var"])
+        self.assertEqual(s["ayni_donem"]["name"], "MD-2026-0001")
+        self.assertEqual([c["name"] for c in s["cakisan_donemler"]],
+                         ["MD-KASIM"])
+
+    def test_maliyetlenmis_fis_tespiti_lcv_docstatus_ile(self):
+        self.fisler = [NS(name="MAT-STE-2026-00801", posting_date="2026-10-08"),
+                       NS(name="MAT-STE-2026-00904", posting_date="2026-10-20")]
+        self.harita = {"MAT-STE-2026-00801":
+                       {"lcv": "MAT-LCV-2026-00007", "lcv_docstatus": 1}}
+        s = api.kapsam_durumu("2026-10-01", "2026-10-31")
+        self.assertEqual(s["maliyetlenmis_fisler"],
+                         [{"stock_entry": "MAT-STE-2026-00801",
+                           "lcv": "MAT-LCV-2026-00007", "lcv_docstatus": 1}])
+
+    def test_mukerrer_je_alani_gecer(self):
+        self.jeler = [{"name": "ACC-JV-2026-00019", "docstatus": 0, "gl_rows": 0}]
+        s = api.kapsam_durumu("2026-10-01", "2026-10-31")
+        self.assertEqual(s["mukerrer_je"],
+                         [{"name": "ACC-JV-2026-00019", "docstatus": 0,
+                           "gl_rows": 0}])
+
+    def test_ters_tarih_valueerror(self):
+        with self.assertRaises(ValueError):
+            api.kapsam_durumu("2026-10-31", "2026-10-01")
+        self.assertEqual(self.kayitlar, [])
+
+    def test_yanit_json_serbest(self):
+        json.dumps(api.kapsam_durumu("2026-10-01", "2026-10-31"))
+
+
+class TestMukerrerJeTespiti(unittest.TestCase):
+    """_mukerrer_jeler: 720 satirli docstatus<2 JE'ler; GL 0 TASLAK da listede."""
+
+    def setUp(self):
+        self._eski = {"net": api.je_kapisi._je_720_netleri,
+                      "gl": api.je_kapisi._gl_satir,
+                      "get_all": api.frappe.get_all}
+        self.jeler, self.netler, self.gl, self.cagrilar = [], {}, {}, []
+
+        def sahte_get_all(*a, **k):
+            self.cagrilar.append((a, k))
+            return [NS(**j) for j in self.jeler]
+
+        api.frappe.get_all = sahte_get_all
+        api.je_kapisi._je_720_netleri = (
+            lambda adlar: {ad: self.netler.get(ad, (Decimal("0.00"), 0))
+                           for ad in adlar})
+        api.je_kapisi._gl_satir = lambda ad: self.gl.get(ad, 0)
+
+    def tearDown(self):
+        api.je_kapisi._je_720_netleri = self._eski["net"]
+        api.je_kapisi._gl_satir = self._eski["gl"]
+        api.frappe.get_all = self._eski["get_all"]
+
+    def test_gl0_taslak_listelenir(self):
+        self.jeler = [{"name": "ACC-JV-2026-00019", "docstatus": 0}]
+        self.netler = {"ACC-JV-2026-00019": (Decimal("2556842.54"), 1)}
+        self.assertEqual(api._mukerrer_jeler("2026-10-01", "2026-10-31"),
+                         [{"name": "ACC-JV-2026-00019", "docstatus": 0,
+                           "gl_rows": 0}])
+
+    def test_720_icermeyen_je_listelenmez(self):
+        self.jeler = [{"name": "ACC-JV-2026-00020", "docstatus": 0},
+                      {"name": "ACC-JV-2026-00021", "docstatus": 1}]
+        self.netler = {"ACC-JV-2026-00020": (Decimal("0.00"), 0),
+                       "ACC-JV-2026-00021": (Decimal("2556842.54"), 1)}
+        self.gl = {"ACC-JV-2026-00021": 4}
+        self.assertEqual(api._mukerrer_jeler("2026-10-01", "2026-10-31"),
+                         [{"name": "ACC-JV-2026-00021", "docstatus": 1,
+                           "gl_rows": 4}])
+
+    def test_je_yoksa_bos_liste(self):
+        self.assertEqual(api._mukerrer_jeler("2026-10-01", "2026-10-31"), [])
+        self.assertEqual(len(self.cagrilar), 1)   # tek sorgu, sonuc bos
+
+    def test_sorgu_docstatus_ve_donem_kisitli(self):
+        api._mukerrer_jeler("2026-10-01", "2026-10-31")
+        (a, k) = self.cagrilar[0]
+        self.assertEqual(a[0], "Journal Entry")
+        self.assertEqual(k["filters"],
+                         {"docstatus": ["<", 2],
+                          "posting_date": ["between",
+                                           ["2026-10-01", "2026-10-31"]]})
+
+
+class TestUretimMaliyetlendi(unittest.TestCase):
+    """Task 6.2: maliyetlenmis fis tespiti + varsayilan dislama + dahil_et=1."""
+
+    def setUp(self):
+        self._eski = {ad: getattr(api, ad) for ad in (
+            "_uretim_fisleri", "_uretim_satirlari", "_kg_katsayilari",
+            "_haric_satir_sayisi", "_repack_sayilari", "_haric_fis_sayisi",
+            "_maliyetlenmis_harita")}
+        api._uretim_fisleri = lambda ilk, son: [
+            NS(name="MAT-STE-2026-00801", posting_date="2026-10-08"),
+            NS(name="MAT-STE-2026-00904", posting_date="2026-10-20"),
+        ]
+        api._uretim_satirlari = lambda adlar: [
+            {"stock_entry": "MAT-STE-2026-00801", "stock_entry_item": "aaa111",
+             "item_code": "MMK 0028", "item_name": "KUTU", "uom": "Adet",
+             "stock_qty": 1205.0},
+            {"stock_entry": "MAT-STE-2026-00904", "stock_entry_item": "ccc333",
+             "item_code": "YMŞ K2", "item_name": "MAMUL", "uom": "Kg",
+             "stock_qty": 7000.0},
+        ]
+        api._kg_katsayilari = lambda kodlar: {"MMK 0028": 2.0, "YMŞ K2": 1.0}
+        api._haric_satir_sayisi = lambda adlar: 0
+        api._repack_sayilari = lambda ilk, son: (0, 0)
+        api._haric_fis_sayisi = lambda ilk, son: 0
+        api._maliyetlenmis_harita = lambda adlar: {
+            "MAT-STE-2026-00801": {"lcv": "MAT-LCV-2026-00007",
+                                   "lcv_docstatus": 1}}
+
+    def tearDown(self):
+        for ad, fonk in self._eski.items():
+            setattr(api, ad, fonk)
+
+    def test_maliyetlendi_ve_lcv_alanlari_her_satirda(self):
+        s = api.get_production_entries("2026-10-01", "2026-10-31", dahil_et=1)
+        for satir in s["satirlar"]:
+            self.assertIn("maliyetlendi", satir)
+            self.assertIn("lcv", satir)
+        maliyetli = [x for x in s["satirlar"] if x["maliyetlendi"]]
+        self.assertEqual([(x["stock_entry_item"], x["lcv"]) for x in maliyetli],
+                         [("aaa111", "MAT-LCV-2026-00007")])
+        temiz = [x for x in s["satirlar"] if not x["maliyetlendi"]]
+        self.assertEqual([(x["stock_entry_item"], x["lcv"]) for x in temiz],
+                         [("ccc333", None)])
+
+    def test_varsayilan_maliyetlenmis_dagitima_alinmaz(self):
+        s = api.get_production_entries("2026-10-01", "2026-10-31")
+        self.assertEqual([x["stock_entry_item"] for x in s["satirlar"]],
+                         ["ccc333"])
+        self.assertEqual(
+            [x["stock_entry_item"] for x in s["haric_maliyetlenmis"]],
+            ["aaa111"])
+        haric = s["haric_maliyetlenmis"][0]
+        self.assertTrue(haric["maliyetlendi"])
+        self.assertEqual(haric["lcv"], "MAT-LCV-2026-00007")
+        self.assertEqual(s["toplam_kg"], 7000.0)       # 2410 kg haric
+        self.assertFalse(s["dahil_et"])
+        self.assertEqual(s["maliyetlenmis_fis_sayisi"], 1)
+
+    def test_dahil_et_1_maliyetlenmis_listelenir(self):
+        s = api.get_production_entries("2026-10-01", "2026-10-31", dahil_et=1)
+        self.assertEqual([x["stock_entry_item"] for x in s["satirlar"]],
+                         ["aaa111", "ccc333"])
+        self.assertEqual(s["haric_maliyetlenmis"], [])
+        self.assertEqual(s["toplam_kg"], 9410.0)       # 2410 + 7000
+        self.assertTrue(s["dahil_et"])
+        self.assertEqual(s["maliyetlenmis_fis_sayisi"], 1)
+
+
+class TestPreviewKapsam(unittest.TestCase):
+    """Task 6.2: kismi cakisma BLOKLAR; maliyetlenmis fis UYARIR, bloklamaz."""
+
+    def setUp(self):
+        self._eski = {ad: getattr(api, ad) for ad in (
+            "_maliyet_dagitim_kayitlari", "_uretim_fisleri",
+            "_maliyetlenmis_harita", "_mukerrer_jeler",
+            "_kapi_zorunlu", "_onizleme_hesapla")}
+        self.kapi_cagrildi = False
+        self.onizleme_kw = {}
+        self.kayitlar, self.fisler, self.harita, self.jeler = [], [], {}, []
+        api._maliyet_dagitim_kayitlari = lambda ilk, son: self.kayitlar
+        api._uretim_fisleri = lambda ilk, son: self.fisler
+        api._maliyetlenmis_harita = lambda adlar: self.harita
+        api._mukerrer_jeler = lambda ilk, son: self.jeler
+
+        def sahte_kapi(*a):
+            self.kapi_cagrildi = True
+            return {"durum": "TRANSFERRED"}
+
+        def sahte_onizleme(*a, **kw):
+            self.onizleme_kw = kw
+            return {"kalemler": [], "ozet": {}}
+
+        api._kapi_zorunlu = sahte_kapi
+        api._onizleme_hesapla = sahte_onizleme
+
+    def tearDown(self):
+        for ad, fonk in self._eski.items():
+            setattr(api, ad, fonk)
+
+    def _cakisan(self):
+        self.kayitlar = [_md(name="MD-EYLUL", period_from="2026-09-15",
+                             period_to="2026-10-05",
+                             period_key="Furisan Gıda Sanayi|2026-09-15|2026-10-05")]
+
+    def test_cakisan_donemde_preview_throw(self):
+        self._cakisan()
+        with self.assertRaisesRegex(Exception, "çakışan"):
+            api.preview(from_date="2026-10-01", to_date="2026-10-31")
+
+    def test_cakisma_kapi_kontrolunden_once_durur(self):
+        self._cakisan()
+        with self.assertRaises(Exception):
+            api.preview(from_date="2026-10-01", to_date="2026-10-31")
+        self.assertFalse(self.kapi_cagrildi)
+
+    def test_maliyetlenmis_fis_uyarir_bloklamaz(self):
+        self.fisler = [NS(name="MAT-STE-2026-00801", posting_date="2026-10-08")]
+        self.harita = {"MAT-STE-2026-00801":
+                       {"lcv": "MAT-LCV-2026-00007", "lcv_docstatus": 0}}
+        s = api.preview(from_date="2026-10-01", to_date="2026-10-31")
+        self.assertEqual(len(s["uyarilar"]), 1)
+        self.assertIn("MAT-STE-2026-00801", s["uyarilar"][0])
+        self.assertIn("MAT-LCV-2026-00007", s["uyarilar"][0])
+        self.assertTrue(self.kapi_cagrildi)
+
+    def test_dahil_et_1_uyarisiz(self):
+        self.fisler = [NS(name="MAT-STE-2026-00801", posting_date="2026-10-08")]
+        self.harita = {"MAT-STE-2026-00801":
+                       {"lcv": "MAT-LCV-2026-00007", "lcv_docstatus": 0}}
+        s = api.preview(from_date="2026-10-01", to_date="2026-10-31",
+                        dahil_et=1)
+        self.assertEqual(s["uyarilar"], [])
+
+    def test_dahil_et_onizlemeye_gecirilir(self):
+        api.preview(from_date="2026-10-01", to_date="2026-10-31", dahil_et=1)
+        self.assertEqual(self.onizleme_kw.get("dahil_et"), 1)
+
+    def test_uyari_yoksa_bos_liste_ve_kapi_doner(self):
+        s = api.preview(from_date="2026-10-01", to_date="2026-10-31")
+        self.assertEqual(s["uyarilar"], [])
+        self.assertEqual(s["kapi"]["durum"], "TRANSFERRED")
 
 
 if __name__ == "__main__":

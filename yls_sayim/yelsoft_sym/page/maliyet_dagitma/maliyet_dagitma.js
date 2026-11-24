@@ -39,6 +39,8 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	var $kapsamUyari = page.body.find("#md-kapsam-uyari");
 	var $btnOnizleme = page.body.find("#md-btn-onizleme");
 	var $onizlemeSatirlar = page.body.find("#md-onizleme-satirlar");
+	var $onizlemeUyari = page.body.find("#md-onizleme-uyari");
+	var $kapsamDurum = page.body.find("#md-kapsam-durum");
 	var $btn720 = page.body.find("#md-btn-720");
 	var $dogrudan = page.body.find("#md-dogrudan");
 	var $btnLcv = page.body.find("#md-btn-lcv");
@@ -97,6 +99,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 					return;
 				}
 				kaynakBaz(r.message);
+				kapsamSorgula();   // Task 6.2: cakisma/mukerrer/maliyetlenmis gostergeleri
 			},
 			error: function (err) {
 				$btnKaynak.prop("disabled", false);
@@ -128,6 +131,65 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 		);
 
 		giderTablosu(m.satirlar || []);
+	}
+
+	// ---- 1b) Kapsam gostergeleri -> kapsam_durumu (Task 6.2) ----
+	function kapsamSorgula() {
+		frappe.call({
+			method: API + "kapsam_durumu",
+			args: { from_date: $from.val(), to_date: $to.val() },
+			callback: function (r) {
+				kapsamBaz(r.message || {});
+			},
+			error: function (err) {
+				$kapsamDurum.html('<div class="md-gosterge md-gosterge-kirmizi">Kapsam kontrolü hatası: ' +
+					esc(hataMesaji(err)) + "</div>");
+			}
+		});
+	}
+
+	function baglanti(kind, name) {
+		// encodeURIComponent adi href icin guvenli yapar (tirnak/kesme dahil);
+		// gorunen metin esc() ile yazilir.
+		return '<a href="/app/' + kind + "/" + encodeURIComponent(name) + '">' + esc(name) + "</a>";
+	}
+
+	function kapsamBaz(k) {
+		var satirlar = [];
+		// (a) ayni donem belgesi — kirmizi satir + adi + durumu + LCV linki
+		var a = k.ayni_donem || {};
+		if (a.var) {
+			satirlar.push(["md-gosterge-kirmizi",
+				"Aynı dönem belgesi var: " + esc(a.name) +
+				" — durum: " + esc(a.status || "—") +
+				" — LCV: " + (a.lcv ? baglanti("landed-cost-voucher", a.lcv) : "—") +
+				" — Taslak: düzelt/sil. Onaylı: iptal + yeniden oluştur."]);
+		}
+		// (b) cakisan donem(ler) — kirmizi satir (yeni dagitim durur)
+		$.each(k.cakisan_donemler || [], function (_, c) {
+			satirlar.push(["md-gosterge-kirmizi",
+				"Çakışan dönem — yeni dağıtım durur: " + esc(c.name) +
+				" (" + esc(c.period_from) + " .. " + esc(c.period_to) + ", " +
+				esc(c.status || "—") + ") — LCV: " +
+				(c.lcv ? baglanti("landed-cost-voucher", c.lcv) : "—")]);
+		});
+		// (c) mukerrer JE — sari satir + adi
+		$.each(k.mukerrer_je || [], function (_, j) {
+			satirlar.push(["md-gosterge-sari",
+				"Mükerrer riski — 720 satırlı Journal Entry: " + esc(j.name) +
+				" — docstatus " + esc(j.docstatus) + ", GL satır " + esc(j.gl_rows)]);
+		});
+		// (d) maliyetlenmis fis sayisi — notr bilgi
+		var mf = k.maliyetlenmis_fisler || [];
+		satirlar.push(["md-gosterge-notr",
+			"Maliyetlenmiş (LCV'li) fiş: " + mf.length +
+			(mf.length ? " — " + esc($.map(mf, function (f) { return f.stock_entry; }).join(", ")) +
+				" (varsayılan dağıtıma alınmaz)" : "")]);
+		var html = "";
+		$.each(satirlar, function (_, s) {
+			html += '<div class="md-gosterge ' + s[0] + '">' + s[1] + "</div>";
+		});
+		$kapsamDurum.html(html);
 	}
 
 	function havuzYaz(hedefId, onEk, t, m) {
@@ -260,6 +322,17 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 					return;
 				}
 				onizlemeTablo(r.message.kalemler || []);
+				// Task 6.2: maliyetlenmis fis uyarisi BLOKLAMAZ — sarı kutuda listelenir
+				var uyarilar = r.message.uyarilar || [];
+				if (uyarilar.length) {
+					var h = "";
+					$.each(uyarilar, function (_, u) {
+						h += "<div>" + esc(u) + "</div>";
+					});
+					$onizlemeUyari.html(h).show();
+				} else {
+					$onizlemeUyari.hide().empty();
+				}
 			},
 			error: function (r) {
 				$btnOnizleme.prop("disabled", false);
