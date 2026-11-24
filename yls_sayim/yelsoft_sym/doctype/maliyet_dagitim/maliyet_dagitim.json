@@ -1,0 +1,162 @@
+{
+ "allow_rename": 1,
+ "autoname": "format:MDA-{YYYY}-{####}",
+ "creation": "2026-11-24",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "fields": [
+  {
+   "fieldname": "period_from",
+   "fieldtype": "Date",
+   "label": "Ba\u015flang\u0131\u00e7",
+   "reqd": 1
+  },
+  {
+   "fieldname": "period_to",
+   "fieldtype": "Date",
+   "label": "Biti\u015f",
+   "reqd": 1
+  },
+  {
+   "default": "Furisan G\u0131da Sanayi",
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "fieldname": "period_key",
+   "fieldtype": "Data",
+   "label": "D\u00f6nem Anahtar\u0131",
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Durum",
+   "options": "Draft\nPreviewed\nLCV Draft\nSubmitted\nRepost Pending\nRepost Failed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lcv",
+   "fieldtype": "Link",
+   "label": "Landed Cost Voucher",
+   "options": "Landed Cost Voucher",
+   "read_only": 1
+  },
+  {
+   "fieldname": "je",
+   "fieldtype": "Link",
+   "label": "Journal Entry",
+   "options": "Journal Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "je_docstatus",
+   "fieldtype": "Int",
+   "label": "JE Docstatus",
+   "read_only": 1
+  },
+  {
+   "fieldname": "gl_rows",
+   "fieldtype": "Int",
+   "label": "GL Sat\u0131r",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mikro_yevmiye_no",
+   "fieldtype": "Data",
+   "label": "Mikro Yevmiye No",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "totals",
+   "fieldtype": "Section Break",
+   "label": "Toplamlar"
+  },
+  {
+   "fieldname": "kg_total",
+   "fieldtype": "Float",
+   "label": "Toplam KG",
+   "precision": "3",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pool_720",
+   "fieldtype": "Currency",
+   "label": "720 Havuzu",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pool_730",
+   "fieldtype": "Currency",
+   "label": "730 Havuzu",
+   "read_only": 1
+  },
+  {
+   "fieldname": "kaynak",
+   "fieldtype": "Table",
+   "label": "Kaynak Fi\u015fler",
+   "options": "Maliyet Dagitim Kaynak"
+  },
+  {
+   "fieldname": "kalem",
+   "fieldtype": "Table",
+   "label": "Kalemler",
+   "options": "Maliyet Dagitim Kalem"
+  },
+  {
+   "fieldname": "repost",
+   "fieldtype": "Table",
+   "label": "Repost Kay\u0131tlar\u0131",
+   "options": "Maliyet Dagitim Repost"
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Not"
+  }
+ ],
+ "is_submittable": 0,
+ "istable": 0,
+ "modified": "2026-11-24",
+ "modified_by": "Administrator",
+ "module": "Yelsoft SYM",
+ "name": "Maliyet Dagitim",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "Stock Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "Maliyet Da\u011f\u0131t\u0131c\u0131",
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "track_changes": 1
+}

@@ -1,0 +1,86 @@
+{
+ "creation": "2026-11-24",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "fields": [
+  {
+   "fieldname": "stock_entry",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Stock Entry",
+   "options": "Stock Entry"
+  },
+  {
+   "fieldname": "stock_entry_item",
+   "fieldtype": "Data",
+   "label": "SE Sat\u0131r"
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Item Code",
+   "options": "Item"
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "label": "UOM",
+   "options": "UOM"
+  },
+  {
+   "fieldname": "stock_qty",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Miktar",
+   "precision": "3"
+  },
+  {
+   "fieldname": "kg_katsayi",
+   "fieldtype": "Float",
+   "label": "KG Katsay\u0131",
+   "precision": "8"
+  },
+  {
+   "fieldname": "kg",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "KG",
+   "precision": "3"
+  },
+  {
+   "fieldname": "pay_720",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "720 Pay\u0131"
+  },
+  {
+   "fieldname": "pay_730",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "730 Pay\u0131"
+  },
+  {
+   "fieldname": "pay_total",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Toplam Pay"
+  },
+  {
+   "fieldname": "expense_account",
+   "fieldtype": "Link",
+   "label": "Gider Hesab\u0131",
+   "options": "Account"
+  }
+ ],
+ "istable": 1,
+ "modified": "2026-11-24",
+ "modified_by": "Administrator",
+ "module": "Yelsoft SYM",
+ "name": "Maliyet Dagitim Kalem",
+ "owner": "Administrator",
+ "sort_field": "creation",
+ "sort_order": "ASC",
+ "track_changes": 1
+}
