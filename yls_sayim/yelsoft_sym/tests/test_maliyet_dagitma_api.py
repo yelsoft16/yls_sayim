@@ -1199,6 +1199,13 @@ class TestJsBaglantilari(unittest.TestCase):
         # Düğme hiçbir durumda kalıcı pasif değil: aktarımı yapan düğme budur.
         self.assertNotIn('$btn720.prop("disabled", true).text', js)
 
+    def test_uretim_satirinda_sil_dugmesi_var(self):
+        """Üretim listesinde her satırda 'Sil' düğmesi (satırı hariç tut) bulunur."""
+        js = self._js()
+        self.assertIn(">Sil</button>", js)
+        self.assertIn("md-cikar", js)
+        self.assertIn("Satırı dağıtımdan çıkar", js)
+
     def test_degisiklik_yok_ve_je_aktarildi_gosterimi(self):
         js = self._js()
         self.assertIn('"degisiklik_yok"', js)

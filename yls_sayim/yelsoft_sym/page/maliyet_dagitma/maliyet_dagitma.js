@@ -322,16 +322,18 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 		});
 	}
 
-	// Çıkar: neden sorulur (boş geçilebilir), satır ana listeden hariç listesine düşer.
+	// "Sil": satır dağıtımdan çıkarılır. Neden sorulur ama ZORUNLU DEĞİL —
+	// boş geçilirse satır yine listeden çıkar (Mikro/ERPNext'te hiçbir şey
+	// silinmez; yalnız bu dağıtımın kapsamı daralır).
 	function satirCikar(item) {
 		frappe.prompt(
-			[{ fieldname: "neden", label: "Hariç tutma nedeni", fieldtype: "Data" }],
+			[{ fieldname: "neden", label: "Neden (isteğe bağlı)", fieldtype: "Data" }],
 			function (v) {
 				haricNeden[item] = v && v.neden ? String(v.neden) : "";
 				uretimYukle();
 			},
-			"Satırı hariç tut",
-			"Hariç tut"
+			"Satırı dağıtımdan çıkar",
+			"Çıkar"
 		);
 	}
 
@@ -370,7 +372,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 				'<td class="md-sag">' + (s.kg_katsayi === null || s.kg_katsayi === undefined ? "—" : sayi(s.kg_katsayi)) + '</td>' +
 				'<td class="md-sag">' + (s.kg === null || s.kg === undefined ? "—" : sayi(s.kg)) + '</td>' +
 				'<td><button type="button" class="md-btn md-btn-mini md-cikar" data-item="' +
-				encodeURIComponent(s.stock_entry_item) + '">Çıkar</button></td>' +
+				encodeURIComponent(s.stock_entry_item) + '">Sil</button></td>' +
 				"</tr>";
 		});
 		if (!(m.satirlar || []).length) html = '<tr><td colspan="9">Kayıt yok</td></tr>';
