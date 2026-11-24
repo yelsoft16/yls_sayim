@@ -910,28 +910,346 @@ def create_snapshot(name):
     md = frappe.get_doc("Maliyet Dagitim", name)
     _donem_kilidi(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
     _kapi_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
+    _repost_engeli(md)                        # Task 5.4: kuyruk kapaliyken yeni dagitim YOK
     from yls_sayim.yelsoft_sym import lcv_olustur
     return lcv_olustur.snapshot_yaz(
         name, dryrun=os.environ.get("MALIYET_DRYRUN") == "1")
 
 
 @frappe.whitelist()
-def create_lcv(name):
-    """Landed Cost Voucher TASLAGI — Task 5.1-B (ince uc; submit YOK).
+def create_lcv(name, onay_direct=0):
+    """Landed Cost Voucher TASLAGI — Task 5.1-B; onay_direct=1 → ONAY (Task 5.2).
 
-    Yetki: Maliyet Dagitim / write VE Landed Cost Voucher / create (throw).
-    Kapı (Task 3.3) gecmeden dagitim yapilamaz. LCV docstatus 0 kaydedilir;
-    stok/GL degismez. MALIYET_DRYRUN=1 iken HIC yazma yapilmaz, dogrulama
-    raporu (kurulacak govde dahil) doner. Commit cagrisi YOKTUR.
+    onay_direct=0 (varsayilan): yalniz taslak (docstatus 0, submit YOK) —
+    Task 5.1-B davranisi aynen korunur.
+    onay_direct=1 (dogrudan onay — sayfadaki 'Dogrudan onayla' kutusu):
+    - ZORUNLU: Landed Cost Voucher / submit izni VE ONAY_ROLU (ikinci goz).
+      Sayfa checkbox'i GUVENLIK ARACI DEGILDIR — bu kontrol sunucuda, veri
+      okunmadan once yapilir (Task 5.2 adim 1).
+    - Submit ONCESI uc assertion (Task 5.2 adim 2): (1) Mikro snapshot = yeni
+      okuma, (2) kg katsayisi = urun karti, (3) Σ pay = havuz. Biri tutmazsa
+      throw — OTOMATIK DUZELTME YOK.
+    - period_key satir kilidi bu yolda da alinir (Task 5.2 adim 3; ret bulgusu
+      Ö2 — unique(period_key) ile cift koruma).
+    - Task 5.4: Completed olmayan repost varsa ayni donemde onay BLOKE;
+      submit sonrasi repost kuyrugu toplanir (repost_takip).
+    - MALIYET_DRYRUN=1: submit EDILMEZ, dogrulama raporu doner.
+
+    CANLI ONAY HENUZ YASAKTIR: acik karar #15/#16/#17 kapanmadan bu yol
+    canlida CALISTIRILMAZ (yalniz mock test — plan §7). Commit cagrisi
+    YOKTUR.
     """
     frappe.has_permission("Maliyet Dagitim", "write", throw=True)
     frappe.has_permission("Landed Cost Voucher", "create", throw=True)
+    onay = _onay_bayragi(onay_direct)
+    if onay:
+        frappe.has_permission("Landed Cost Voucher", "submit", throw=True)
+        if ONAY_ROLU not in (frappe.get_roles() or ()):
+            frappe.throw(
+                "Doğrudan onay (onay_direct=1) için ikinci rol gerekli: %s; "
+                "sayfa onay kutusu güvenlik aracı değildir" % ONAY_ROLU)
     md = frappe.get_doc("Maliyet Dagitim", name)
     _donem_kilidi(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
     _kapi_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
+    _repost_engeli(md)                        # Task 5.4: kuyruk kapaliyken onay YOK
+    kuru = os.environ.get("MALIYET_DRYRUN") == "1"
     from yls_sayim.yelsoft_sym import lcv_olustur
-    return lcv_olustur.lcv_taslak(
-        name, dryrun=os.environ.get("MALIYET_DRYRUN") == "1")
+    if not onay:
+        return lcv_olustur.lcv_taslak(name, dryrun=kuru)
+
+    rapor = {"name": name, "dryrun": kuru, "onay": True, "islem": None,
+             "lcv": md.get("lcv"), "dogrulama": None, "repost": None}
+    if not md.get("lcv"):
+        taslak = lcv_olustur.lcv_taslak(name, dryrun=kuru)
+        rapor["taslak"] = taslak.get("islem")
+        rapor["lcv"] = taslak.get("lcv") or md.get("lcv")
+    rapor["dogrulama"] = _onay_dogrula(name, md)   # uc assertion — throw
+    if kuru:
+        rapor["islem"] = "onay_dryrun_submit_yok"
+        return rapor
+    lcv = frappe.get_doc("Landed Cost Voucher", md.get("lcv"))
+    if int(lcv.docstatus or 0) == 0:
+        lcv.submit()
+    rapor["islem"] = "lcv_onaylandi"
+    rapor["lcv"] = lcv.name
+    rapor["repost"] = repost_takip(name)          # Task 5.4: kuyruk toplama
+    return rapor
+
+
+# ---------------------------- Faz 5 Task 5.2: onay oncesi uc assertion (saf)
+
+def _kurus(deger):
+    """Belge/rapor alanindan kurus hassasiyetli Decimal (yazilim: _para)."""
+    if deger in (None, ""):
+        return Decimal("0.00")
+    return Decimal(str(deger)).quantize(KURUS, rounding=ROUND_HALF_UP)
+
+
+def _net_toplamlari(kaynak_satirlari):
+    """snapshot kaynak satirlarindan 720/730 net toplamlari (Decimal).
+
+    Gruplama 'hesap_ad' onekinden ('720.xx — ad'); yalniz 720/730 sayilir.
+    """
+    toplam = {"720": Decimal("0.00"), "730": Decimal("0.00")}
+    for s in kaynak_satirlari or ():
+        ad = str(_satir_deger(s, "hesap_ad") or "")
+        for onek in toplam:
+            if ad.startswith(onek):
+                toplam[onek] += _kurus(_satir_deger(s, "net"))
+                break
+    return toplam
+
+
+def _kg_toplami(kalem_satirlari):
+    """Σ kalem kg (3 ondalik)."""
+    return round(sum((float(_satir_deger(s, "kg") or 0)
+                      for s in kalem_satirlari or ()), 0.0), 3)
+
+
+def _snapshot_dogrula(md, taze):
+    """Assertion (1/3): Mikro snapshot = yeni okuma (Task 5.2 adim 2a).
+
+    snapshot_yaz(dryrun=True) ile taze okunur; kaynak satir sayisi + 720/730
+    netleri + kalem kg toplami BIREBIR olmali. Farkta throw — otomatik
+    duzeltme YOK.
+    """
+    eski_satirlar = md.get("kaynak") or []
+    farklar = []
+    if len(eski_satirlar) != int(taze["kaynak_satir"]):
+        farklar.append("kaynak satır sayısı: snapshot %d / yeni okuma %d"
+                       % (len(eski_satirlar), taze["kaynak_satir"]))
+    eski_net = _net_toplamlari(eski_satirlar)
+    taze_net = _net_toplamlari(taze.get("kaynak"))
+    for onek in ("720", "730"):
+        if eski_net[onek] != taze_net[onek]:
+            farklar.append("%s neti: snapshot %s / yeni okuma %s"
+                           % (onek, eski_net[onek], taze_net[onek]))
+    eski_kg = _kg_toplami(md.get("kalem"))
+    taze_kg = round(float(taze.get("kg_total") or 0), 3)
+    if eski_kg != taze_kg:
+        farklar.append("kalem kg toplamı: snapshot %s / yeni okuma %s"
+                       % (eski_kg, taze_kg))
+    if farklar:
+        frappe.throw("Onay reddedildi (1/3) — Mikro snapshot yeni okumayla "
+                     "birebir değil, otomatik düzeltme yok: " + "; ".join(farklar))
+    return {"kaynak_satir": len(eski_satirlar), "net_720": str(eski_net["720"]),
+            "net_730": str(eski_net["730"]), "kg_total": eski_kg}
+
+
+def _katsayi_dogrula(md):
+    """Assertion (2/3): kalem kg_katsayi = urun kartindaki GUNCEL Kg katsayisi.
+
+    Kart sonradan degistiyse snapshot kg'lar artik guncel degildir; farkta
+    throw — otomatik duzeltme YOK.
+    """
+    kalem_satirlari = md.get("kalem") or []
+    kart = _kg_katsayilari({_satir_deger(s, "item_code")
+                            for s in kalem_satirlari})
+    farklar = []
+    for s in kalem_satirlari:
+        kod = str(_satir_deger(s, "item_code"))
+        eski = _satir_deger(s, "kg_katsayi")
+        yeni = kart.get(kod)
+        a = None if eski in (None, "") else round(float(eski), 6)
+        b = None if yeni in (None, "") else round(float(yeni), 6)
+        if a != b:
+            farklar.append("%s (%s/%s): snapshot %s / kart %s"
+                           % (kod, _satir_deger(s, "stock_entry"),
+                              _satir_deger(s, "stock_entry_item"),
+                              "yok" if a is None else a,
+                              "yok" if b is None else b))
+    if farklar:
+        frappe.throw("Onay reddedildi (2/3) — kg katsayısı ürün kartındaki Kg "
+                     "katsayısıyla birebir değil, otomatik düzeltme yok: "
+                     + "; ".join(farklar))
+    return {"kalem": len(kalem_satirlari)}
+
+
+def _pay_dogrula(md, taze):
+    """Assertion (3/3): Σ pay_720 = pool_720 ve Σ pay_730 = pool_730 (kurus).
+
+    Havuzlar yeni okumayla da birebir olmali (havuz kaymasi = dagitim bozuk).
+    Farkta throw — otomatik duzeltme YOK.
+    """
+    kalem_satirlari = md.get("kalem") or []
+    farklar = []
+    for onek, pool_alan in (("720", "pool_720"), ("730", "pool_730")):
+        sigma = sum((_kurus(_satir_deger(s, "pay_%s" % onek))
+                     for s in kalem_satirlari), Decimal("0.00"))
+        pool = _kurus(md.get(pool_alan))
+        if sigma != pool:
+            farklar.append("Σ pay_%s %s != %s %s" % (onek, sigma, pool_alan, pool))
+        taze_pool = _kurus(taze.get(pool_alan))
+        if pool != taze_pool:
+            farklar.append("%s %s != yeni okuma %s" % (pool_alan, pool, taze_pool))
+    if farklar:
+        frappe.throw("Onay reddedildi (3/3) — pay toplamı havuzla kuruş "
+                     "birebir değil, otomatik düzeltme yok: " + "; ".join(farklar))
+    return {"pay_720": str(_kurus(md.get("pool_720"))),
+            "pay_730": str(_kurus(md.get("pool_730")))}
+
+
+def _onay_dogrula(name, md):
+    """Task 5.2 adim 2: submit ONCESI uc assertion (biri tutmazsa throw).
+
+    (1) Mikro snapshot = yeni okuma, (2) kg katsayisi = kart, (3) Σ pay = havuz.
+    """
+    from yls_sayim.yelsoft_sym import lcv_olustur
+    taze = lcv_olustur.snapshot_yaz(name, dryrun=True)   # yeni okuma (Mikro)
+    return {"snapshot": _snapshot_dogrula(md, taze),
+            "katsayi": _katsayi_dogrula(md),
+            "pay": _pay_dogrula(md, taze)}
+
+
+# ------------------------------ Faz 5 Task 5.4: repost kuyrugu izleme (K2)
+
+def repost_durumu_hesapla(kayitlar):
+    """Repost satir durumlarindan belge durumu + bloke kurali (SAF, frappe yok).
+
+    Kural (Task 5.4): herhangi bir repost 'Completed' DEGILSE ayni donem icin
+    yeni dagitim/onay SUNUCUDA BLOKE — 'yalniz Failed' yorumu DEGIL, Completed
+    disi HER satir kapar. 'Failed' icin tek cikis LCV iptalidir: bu katman
+    YALNIZ durum/liste doner, OTOMATIK IPTAL YOKTUR.
+    MAIL HICBIR KONTROL OLARAK KULLANILMAZ: repost_item_valuation'daki mail
+    fallback'i (bos ayarda Stock Manager'a duser) yalniz BILDIRIMDIR, outgoing
+    hesap olmadan duser; durum hesabina HIC GIRMEZ.
+    """
+    satirlar = list(kayitlar or ())
+    failed = [str(_satir_deger(s, "repost_entry") or "") for s in satirlar
+              if str(_satir_deger(s, "status") or "") == "Failed"]
+    bekleyen = [str(_satir_deger(s, "repost_entry") or "") for s in satirlar
+                if str(_satir_deger(s, "status") or "")
+                not in ("Completed", "Failed")]
+    tamamlanan = [s for s in satirlar
+                  if str(_satir_deger(s, "status") or "") == "Completed"]
+    if not satirlar:
+        durum = None
+    elif failed:
+        durum = "Repost Failed"
+    elif bekleyen:
+        durum = "Repost Pending"
+    else:
+        durum = "Completed"
+    return {"durum": durum, "bloke": bool(failed or bekleyen),
+            "failed": failed, "bekleyen": bekleyen,
+            "tamamlanan": len(tamamlanan), "toplam": len(satirlar)}
+
+
+def belge_durumu_hesapla(lcv_docstatus, kayitlar):
+    """Maliyet Dagitim.status — Task 5.4 adim 3 (repost durumundan hesaplanir).
+
+    Gecisler: LCV Draft (taslak) / Submitted (onayli, repost satiri yok) /
+    Repost Pending / Repost Failed / Completed.
+    """
+    if int(lcv_docstatus or 0) < 1:
+        return "LCV Draft"
+    return repost_durumu_hesapla(kayitlar)["durum"] or "Submitted"
+
+
+def _lcv_docstatus(lcv_ad):
+    """LCV docstatus (salt okunur)."""
+    return frappe.db.get_value("Landed Cost Voucher", lcv_ad, "docstatus")
+
+
+def _lcv_submit_ts(lcv_ad):
+    """LCV submit aninin izi: alan 'modified' (salt okunur).
+
+    Frappe'de submit zamani alani YOKTUR; docstatus=1'de 'modified' submit
+    kaydina esittir ('creation' taslak olusum anidir). RIV'ler submit
+    isleminde olustugu icin RIV.creation >= bu deger (esitlik dahil) gecer.
+    """
+    return frappe.db.get_value("Landed Cost Voucher", lcv_ad, "modified")
+
+
+def _riv_sorgula(company, ts):
+    """Repost Item Valuation kayitlari — Task 5.4 (SALT OKUNUR).
+
+    Bag TEK yondur: via_landed_cost_voucher=1 + company + creation >= submit
+    izi. Item-bazli repost'ta stock_controller voucher_no YAZMAZ
+    (stock_controller.py:2769-2797 dogrulandi) — bayrak tek kanittir. MAIL
+    HICBIR KONTROL OLARAK KULLANILMAZ.
+    """
+    if not ts:
+        return []
+    kayitlar = frappe.get_all(
+        "Repost Item Valuation",
+        filters={"via_landed_cost_voucher": 1, "company": company,
+                 "creation": [">=", ts]},
+        fields=["name", "status"], order_by="creation asc, name asc",
+        limit_page_length=0)
+    return [{"repost_entry": str(k.name), "status": str(k.status or "")}
+            for k in kayitlar]
+
+
+def _repost_kayitlari(md):
+    """Belge child satirlari + canli RIV durumlari (Task 5.4, SALT OKUNUR).
+
+    Child'ta kayitli adlarin durumu canli RIV'ten tazelenir; LCV onayliysa
+    ayni filtreyle child'ta OLMAYAN RIV'ler de katilir (scheduler kuyrugu
+    sonradan olusturabilir). MAIL HICBIR KONTROL OLARAK KULLANILMAZ.
+    """
+    birlesik = {}
+    for s in (md.get("repost") or []):
+        ad = str(_satir_deger(s, "repost_entry") or "")
+        if ad:
+            birlesik[ad] = str(_satir_deger(s, "status") or "")
+    lcv_ad = md.get("lcv")
+    if lcv_ad and int(_lcv_docstatus(lcv_ad) or 0) >= 1:
+        for r in _riv_sorgula(md.company, _lcv_submit_ts(lcv_ad)):
+            birlesik[str(r["repost_entry"])] = str(r["status"] or "")
+    return [{"repost_entry": ad, "status": durum}
+            for ad, durum in sorted(birlesik.items())]
+
+
+def _repost_engeli(md):
+    """Task 5.4 kurali: repost'lardan biri 'Completed' degilse ayni donemde
+    YENI DAGITIM/ONAY sunucuda bloke.
+
+    'Failed' icin tek cikis LCV iptalidir — kod yalniz mesaj uretir,
+    OTOMATIK IPTAL YOKTUR. MAIL HICBIR KONTROL OLARAK KULLANILMAZ.
+    """
+    hesap = repost_durumu_hesapla(_repost_kayitlari(md))
+    if not hesap["bloke"]:
+        return
+    if hesap["failed"]:
+        frappe.throw(
+            "Repost Failed: %s — aynı dönem için yeni dağıtım/onay bloke; "
+            "tek çıkış LCV iptalidir (otomatik iptal yoktur)"
+            % ", ".join(hesap["failed"]))
+    frappe.throw(
+        "Repost Completed değil: %s — aynı dönem için yeni dağıtım/onay bloke "
+        "(Task 5.4 kuralı)" % ", ".join(hesap["bekleyen"]))
+
+
+@frappe.whitelist()
+def repost_takip(name):
+    """Lcv submit sonrasi repost kuyrugunu toplar ve belgeye yazar (Task 5.4).
+
+    Repost Item Valuation kayitlari via_landed_cost_voucher=1 + company +
+    creation >= submit izi ile toplanir (item-bazli repost'ta voucher_no
+    YAZILMIYOR — bilesik bag yok, bayrak tek kanit, K2 riski). Ad + durumlar
+    Maliyet Dagitim.repost child'ina (repost_entry, status) yazilir; belge
+    durumu repost durumundan hesaplanir (belge_durumu_hesapla).
+
+    MAIL HICBIR KONTROL OLARAK KULLANILMAZ: mail fallback'i yalniz
+    bildirimdir, hicbir adimda kanit/kontrol sayilmaz. MALIYET_DRYRUN=1'de HIC
+    yazmaz, toplanan kayitlarla rapor doner. Commit YOK.
+    """
+    frappe.has_permission("Maliyet Dagitim", "write", throw=True)
+    md = frappe.get_doc("Maliyet Dagitim", name)
+    if not md.get("lcv"):
+        frappe.throw("Repost takibi için LCV gerekli: %s" % name)
+    kuru = os.environ.get("MALIYET_DRYRUN") == "1"
+    kayitlar = _repost_kayitlari(md)
+    hesap = repost_durumu_hesapla(kayitlar)
+    durum = belge_durumu_hesapla(_lcv_docstatus(md.get("lcv")), kayitlar)
+    if not kuru:
+        md.set("repost", [dict(k) for k in kayitlar])
+        md.status = durum
+        md.save()
+    return {"name": name, "dryrun": kuru, "repost": kayitlar,
+            "status": durum, "bloke": hesap["bloke"],
+            "failed": hesap["failed"], "bekleyen": hesap["bekleyen"]}
 
 
 # ------------------------------- Faz 6 Task 6.2: cakisma/mukerrer gostergeleri

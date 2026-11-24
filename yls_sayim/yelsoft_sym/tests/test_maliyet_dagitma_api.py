@@ -364,7 +364,9 @@ IZIN_ESLEME = {
     "transfer_720": [("Journal Entry", "submit"), ("Maliyet Dagitim", "write")],
     "preview": [("Maliyet Dagitim", "read")],
     "create_snapshot": [("Maliyet Dagitim", "write")],
-    "create_lcv": [("Maliyet Dagitim", "write"), ("Landed Cost Voucher", "create")],
+    "create_lcv": [("Maliyet Dagitim", "write"), ("Landed Cost Voucher", "create"),
+                   ("Landed Cost Voucher", "submit")],  # submit: onay_direct=1 yolu
+    "repost_takip": [("Maliyet Dagitim", "write")],      # Task 5.4
     "kapsam_durumu": [("Maliyet Dagitim", "read")],
 }
 
