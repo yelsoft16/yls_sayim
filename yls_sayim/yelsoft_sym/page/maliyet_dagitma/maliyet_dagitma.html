@@ -7,6 +7,7 @@
 .md-tarih input { padding: 7px 9px; border: 1px solid #d1d5db; border-radius: 4px; }
 .md-btn { padding: 8px 18px; border: 0; border-radius: 5px; background: #2563eb; color: #fff; font-size: 13px; cursor: pointer; }
 .md-btn:disabled { background: #9ca3af; cursor: not-allowed; }
+.md-btn-mini { padding: 3px 10px; font-size: 12px; border-radius: 4px; }
 .md-havuzlar { display: flex; gap: 16px; flex-wrap: wrap; }
 .md-havuz { flex: 1 1 280px; border: 1px solid #e5e7eb; border-radius: 8px; background: #f9fafb; padding: 18px; }
 .md-havuz-baslik { font-size: 13px; color: #6b7280; font-weight: 600; }
@@ -101,6 +102,7 @@
 					<th class="md-sag">Miktar</th>
 					<th class="md-sag">Kg Katsayı</th>
 					<th class="md-sag">Kg</th>
+					<th>İşlem</th>
 				</tr>
 			</thead>
 			<tbody id="md-uretim-satirlar"></tbody>
@@ -110,11 +112,31 @@
 					<td class="md-sag" id="md-uretim-toplam-miktar">—</td>
 					<td></td>
 					<td class="md-sag" id="md-uretim-toplam-kg">—</td>
+					<td></td>
 				</tr>
 			</tfoot>
 		</table>
 		<div class="md-uyari md-uyari-kirmizi" id="md-katsayi-uyari"></div>
 		<div class="md-uyari md-uyari-sari" id="md-kapsam-uyari"></div>
+
+		<div class="md-ozet">Hariç Tutulanlar</div>
+		<div id="md-haric-gosterge"></div>
+		<table class="md-tablo">
+			<thead>
+				<tr>
+					<th>Fiş</th>
+					<th>Tarih</th>
+					<th>Ürün Kodu</th>
+					<th>Ürün Adı</th>
+					<th>Birim</th>
+					<th class="md-sag">Miktar</th>
+					<th class="md-sag">Kg</th>
+					<th>Neden</th>
+					<th>İşlem</th>
+				</tr>
+			</thead>
+			<tbody id="md-haric-satirlar"></tbody>
+		</table>
 	</div>
 
 	<div class="md-sec" id="md-sec-dagitim">

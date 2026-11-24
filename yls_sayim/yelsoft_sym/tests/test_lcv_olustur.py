@@ -268,7 +268,10 @@ URETIM_YANITI = {
     "toplam_kg": 22390.0, "katsayi_eksik": [], "hatalar": [],
     "manufacture_fis_sayisi": 2, "secilen_fis_sayisi": 2, "satir_sayisi": 3,
     "repack_fis_sayisi": 0, "repack_satir_sayisi": 0,
-    "haric_fis_sayisi": 0, "haric_satir_sayisi": 0,
+    "haric_fis_sayisi": 0, "kapsam_disi_satir_sayisi": 0,
+    # GÖREV B: satır bazında hariç tutma alanları
+    "haric_satirlar": [], "haric_kg": 0.0, "haric_satir_sayisi": 0,
+    "haric_tanimsiz": [], "haric_uyarilar": [],
 }
 
 SED_KAYITLARI = [
@@ -308,8 +311,9 @@ class Kurulum(unittest.TestCase):
         lcv_olustur.frappe = self.sahte
         api.get_source = lambda ilk, son: dict(
             KAYNAK_YANITI, satirlar=[dict(s) for s in KAYNAK_YANITI["satirlar"]])
-        api.get_production_entries = lambda ilk, son: dict(
-            URETIM_YANITI, satirlar=[dict(s) for s in URETIM_YANITI["satirlar"]])
+        api.get_production_entries = lambda ilk, son, **kw: dict(
+            URETIM_YANITI, satirlar=[dict(s) for s in URETIM_YANITI["satirlar"]],
+            haric_satirlar=[])
         # Kapı açık: dağitim yalniz TRANSFERRED ile baslar (Task 3.3)
         api.je_kapisi.gate_state = lambda *a, **k: {
             "durum": "TRANSFERRED", "aday_je": "ACC-JV-2026-00019",
@@ -524,6 +528,82 @@ class TestSnapshotYaz(Kurulum):
         import json
         json.dumps(self.snapshot_al())
         json.dumps(self.snapshot_al(dryrun=True))
+
+
+class TestSnapshotHaric(Kurulum):
+    """GÖREV B: snapshot_yaz(haric=..., neden=...) — hariç satırlar
+    Maliyet Dagitim.haric child'ına yazılır, kalem'e KONMAZ ve LCV'ye girmez."""
+
+    def _uretim_sahne(self):
+        """get_production_entries sahtesi: haric filtresini UYGULAR."""
+        def sahte_uretim(ilk, son, dahil_et=None, haric=None):
+            if isinstance(haric, str):
+                kume = {p.strip() for p in haric.split(",") if p.strip()}
+            else:
+                kume = {str(p).strip() for p in (haric or ()) if str(p).strip()}
+            tumu = [dict(s) for s in URETIM_YANITI["satirlar"]]
+            kalan = [s for s in tumu if s["stock_entry_item"] not in kume]
+            dis = [dict(s, haric=True) for s in tumu
+                   if s["stock_entry_item"] in kume]
+            return dict(URETIM_YANITI, satirlar=kalan, haric_satirlar=dis,
+                        haric_kg=round(sum(s["kg"] or 0 for s in dis), 3),
+                        haric_satir_sayisi=len(dis),
+                        toplam_kg=round(sum(s["kg"] or 0 for s in kalan), 3))
+        api.get_production_entries = sahte_uretim
+
+    def test_snapshot_haric_childa_yazar_kaleme_koymaz(self):
+        self._uretim_sahne()
+        rapor = self.snapshot_al(haric=["aaa111"], neden="fire")
+        haric = self.md.get("haric")
+        self.assertEqual(len(haric), 1)
+        h = haric[0]
+        for alan in ("stock_entry", "stock_entry_item", "item_code", "item_name",
+                     "uom", "stock_qty", "kg", "neden"):
+            self.assertIn(alan, h, "haric child satırında alan eksik: %s" % alan)
+        self.assertEqual(h["stock_entry_item"], "aaa111")
+        self.assertEqual(h["stock_entry"], "MAT-STE-2026-00801")
+        self.assertEqual(h["item_code"], "MMK 0028")
+        self.assertEqual(_dk(h["kg"]), Decimal("2410.00"))
+        self.assertEqual(h["neden"], "fire")
+        self.assertEqual([k["stock_entry_item"] for k in self.md.get("kalem")],
+                         ["bbb222", "ccc333"])         # hariç satır KALEMDE YOK
+        self.assertEqual(rapor["haric_satir"], 1)
+
+    def test_neden_sozluk_ve_tek_metin(self):
+        self._uretim_sahne()
+        self.snapshot_al(haric=["aaa111", "bbb222"],
+                         neden={"bbb222": "kalite"})
+        nedenler = {h["stock_entry_item"]: h["neden"]
+                    for h in self.md.get("haric")}
+        self.assertEqual(nedenler, {"aaa111": "", "bbb222": "kalite"})
+
+    def test_haric_satirlar_lcvye_girmez(self):
+        self._uretim_sahne()
+        self.snapshot_al(haric=["aaa111"], neden="fire")
+        rapor = lcv_olustur.lcv_taslak("MDA-2026-0001")
+        lcv = self.sahte.olusturulan[-1]
+        items = lcv.get("items")
+        self.assertEqual(len(items), 2)               # aaa111 LCV'ye GİRMEDİ
+        self.assertNotIn("aaa111", [i["stock_entry_item"] for i in items])
+        self.assertEqual(rapor["item_satir"], 2)
+        # havuzlar kalan satırlara dağıtıldı — Σ masraf = havuz (kuruş)
+        masraflar = lcv.get("taxes")
+        toplam_720 = sum((_dk(m["amount"]) for m in masraflar
+                          if m["expense_account"].startswith("721")), Decimal("0.00"))
+        toplam_730 = sum((_dk(m["amount"]) for m in masraflar
+                          if m["expense_account"].startswith("731")), Decimal("0.00"))
+        self.assertEqual(toplam_720, HAVUZ_720)
+        self.assertEqual(toplam_730, HAVUZ_730)
+        self.assertEqual(sum((_dk(i["applicable_charges"]) for i in items),
+                             Decimal("0.00")), HAVUZ_720 + HAVUZ_730)
+
+    def test_haric_bosken_child_bos_rapor_sifir(self):
+        self._uretim_sahne()
+        rapor = self.snapshot_al()
+        self.assertEqual(self.md.get("haric"), [])
+        self.assertEqual(rapor["haric_satir"], 0)
+        self.assertEqual([k["stock_entry_item"] for k in self.md.get("kalem")],
+                         ["aaa111", "bbb222", "ccc333"])
 
 
 # ---------------------------------------------------------------- lcv_taslak

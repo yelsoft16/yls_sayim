@@ -31,7 +31,6 @@ Degismez kurallar (plan §1.5):
   kg degerleri 3 ondalikli sayi (kg_havuzu.to_kg).
 """
 import os
-from collections import Counter
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -167,6 +166,19 @@ def _uretim_satiri_hesapla(ham, kg_katsayilari):
         satir["kg"] = None
         satir["hata"] = str(e)
     return satir
+
+
+def _haric_kumesi(haric):
+    """haric parametresi -> {stock_entry_item} kümesi (liste ya da virgüllü metin).
+
+    Satır bazında hariç tutma (GÖREV B): fiş değil, child satır adı verilir.
+    Bos/None -> bos küme; tanimsiz adlar sessizce YUTULMAZ (cagri katmani
+    yanitta uyarir).
+    """
+    if not haric:
+        return set()
+    parcalar = haric.split(",") if isinstance(haric, str) else list(haric)
+    return {str(p).strip() for p in parcalar if str(p).strip()}
 
 
 # ------------------------------------------------------------ frappe DB dikişleri
@@ -414,7 +426,7 @@ def get_source(from_date, to_date):
 
 
 @frappe.whitelist()
-def get_production_entries(from_date, to_date, dahil_et=None):
+def get_production_entries(from_date, to_date, dahil_et=None, haric=None):
     """Uretim fisleri (kg havuzu) secimi — docstatus=1 Manufacture, bitmis urun satirlari.
 
     Repack fisleri listelenmez (sayilari yanitta "repack_*" alanlarinda kanit
@@ -424,10 +436,22 @@ def get_production_entries(from_date, to_date, dahil_et=None):
     Task 6.2: her satir 'maliyetlendi' (bool) + 'lcv' tasir. Maliyetlenmis
     (docstatus<2 LCV'de gecen) fisler VARSAYILAN olarak dagitima ALINMAZ ve
     'haric_maliyetlenmis' listesinde doner; dahil_et=1 ile satirlara katilir.
+
+    GÖREV B — satir bazında hariç tutma (fiş değil, satır): haric =
+    stock_entry_item listesi (virgüllü metin de kabul). Hariç satirlar
+    'haric_satirlar' listesinde HARIC=TRUE bayragiyla ve tam satir bilgisiyle
+    doner; toplam kg / satır-fis sayilarina GİRMEZ (kullanıcı çıkarması
+    maliyetlenmis cikarmasindan ONCELI oldugu icin katsayi_eksik/hatalar
+    listelerine de girmez, dagitimi BLOKLAMAZ). Yanita 'haric_kg' +
+    'haric_satir_sayisi' eklenir. haric listesinde bu dönemde bulunamayan
+    stock_entry_item SESSIZCE YUTULMAZ: 'haric_tanimsiz' + 'haric_uyarilar'
+    alanlarinda acikca doner.
+
     Yanit: satirlar (stock_entry, stock_entry_item, posting_date, item_code,
-    item_name, uom, stock_qty, kg_katsayi, kg, maliyetlendi, lcv), toplam_kg,
-    katsayi_eksik, hatalar, haric_maliyetlenmis, fis/satir sayilari
-    (manufacture/secilen/repack/haric).
+    item_name, uom, stock_qty, kg_katsayi, kg, haric, maliyetlendi, lcv),
+    toplam_kg, haric_satirlar, haric_kg, haric_satir_sayisi, haric_tanimsiz,
+    haric_uyarilar, katsayi_eksik, hatalar, haric_maliyetlenmis, fis/satir
+    sayilari (manufacture/secilen/repack/haric_fis/kapsam_disi_satir).
     """
     frappe.has_permission("Maliyet Dagitim", "read", throw=True)
     ilk, son = _tarih_al(from_date, "from_date"), _tarih_al(to_date, "to_date")
@@ -440,15 +464,26 @@ def get_production_entries(from_date, to_date, dahil_et=None):
     kg_katsayilari = _kg_katsayilari(s["item_code"] for s in ham_satirlar)
     maliyetlenmis = _maliyetlenmis_harita(tarihler.keys())
     dahil = _onay_bayragi(dahil_et)
+    haric_kume = _haric_kumesi(haric)
 
-    satirlar, haric_maliyetlenmis, katsayi_eksik, hatalar = [], [], [], []
-    toplam_kg = 0.0
+    satirlar, haric_maliyetlenmis, haric_satirlar = [], [], []
+    katsayi_eksik, hatalar = [], []
+    toplam_kg, haric_kg = 0.0, 0.0
+    gorulen_adlar = set()
     for ham in ham_satirlar:
         ham = dict(ham, posting_date=tarihler.get(ham["stock_entry"], ""))
         satir = _uretim_satiri_hesapla(ham, kg_katsayilari)
+        gorulen_adlar.add(str(satir["stock_entry_item"]))
         bilgi = maliyetlenmis.get(satir["stock_entry"])
         satir["maliyetlendi"] = bilgi is not None
         satir["lcv"] = bilgi["lcv"] if bilgi else None
+        if str(satir["stock_entry_item"]) in haric_kume:
+            satir["haric"] = True          # kullanıcı çıkarması ÖNCELİKLİ
+            haric_satirlar.append(satir)
+            if satir["kg"] is not None:
+                haric_kg += satir["kg"]
+            continue
+        satir["haric"] = False
         if satir["maliyetlendi"] and not dahil:
             haric_maliyetlenmis.append(satir)   # kural: maliyetlenmis dagitilmez
             continue
@@ -460,6 +495,13 @@ def get_production_entries(from_date, to_date, dahil_et=None):
         if satir["kg"] is not None:
             toplam_kg += satir["kg"]
 
+    tanimsiz = sorted(haric_kume - gorulen_adlar)
+    haric_uyarilar = []
+    if tanimsiz:
+        haric_uyarilar.append(
+            "Hariç tutulan listede bu dönemde bulunamayan üretim satırı var: "
+            + ", ".join(tanimsiz))
+
     secilen_fisler = {s["stock_entry"] for s in satirlar}
     repack_fis, repack_satir = _repack_sayilari(ilk, son)
 
@@ -469,6 +511,11 @@ def get_production_entries(from_date, to_date, dahil_et=None):
         "snapshot_ts": datetime.now().astimezone().isoformat(timespec="seconds"),
         "satirlar": satirlar,
         "toplam_kg": round(toplam_kg, KG_ONEDALIK),
+        "haric_satirlar": haric_satirlar,
+        "haric_kg": round(haric_kg, KG_ONEDALIK),
+        "haric_satir_sayisi": len(haric_satirlar),
+        "haric_tanimsiz": tanimsiz,
+        "haric_uyarilar": haric_uyarilar,
         "katsayi_eksik": katsayi_eksik,
         "hatalar": hatalar,
         "haric_maliyetlenmis": haric_maliyetlenmis,
@@ -482,7 +529,7 @@ def get_production_entries(from_date, to_date, dahil_et=None):
         "repack_fis_sayisi": repack_fis,
         "repack_satir_sayisi": repack_satir,
         "haric_fis_sayisi": _haric_fis_sayisi(ilk, son),
-        "haric_satir_sayisi": _haric_satir_sayisi(secilen_fisler),
+        "kapsam_disi_satir_sayisi": _haric_satir_sayisi(secilen_fisler),
     }
 
 
@@ -539,33 +586,38 @@ def _aciklama(firma, fis_no, ilk, son):
 
 
 def _kaynak_yevmiye(ilk, son, mikro_fis_no=None):
-    """720 kaynak yevmiyesinin TUM satirlari — dengeli JE icin, SALT-OKUNUR.
+    """720 kaynak yevmiyesinin TUM satirlari (770 DAHIL) — JE aynasi icin.
 
-    read_ledger tum rakam onekleriyle okur; 770 kapsam disi satirlar hic
-    katilmaz (okuma katmani kurali) — yevmiye dengesi bu yuzden ayrica
-    dogrulanir (_je_govdesi icinde). 720 satirlarinin yevmiye no'su hedef
-    fisi belirler; donemde birden cok 720 yevmiyesi varsa pin zorunludur.
+    JE aynasi read_voucher ile kurulur (tam fiş, KIRMA YOK); havuz/dağıtım
+    hesapları ise read_ledger ile 770 dışlanarak yapılır (bkz. get_source /
+    preview) — kullanıcı kararı 24.11.2026. Hedef fiş: mikro_fis_no (pin)
+    ya da donemdeki TEK 720 yevmiyesi; birden çok 720 yevmiyesi varsa pin
+    zorunludur. hesap_ad boş gelirse ERPNext Account'tan doldurulur.
     Donus: (fis_no, [satir], firma).
     """
-    ham = mikro_okuma.read_ledger(ilk, son, accounts=tuple("0123456789"))
-    satirlar = ham.get("satirlar") or []
-    firma = "+".join(ham.get("firma_kodlari") or []) or "MIKRO"
-    if mikro_fis_no is not None:
-        fis_no = str(mikro_fis_no)
-        secili = [s for s in satirlar if str(s["fis_yevmiye_no"]) == fis_no]
-        if not secili:
-            frappe.throw(f"Mikro yevmiye {fis_no} bu dönemde bulunamadı ({ilk}..{son})")
-        return fis_no, secili, firma
-    hedefler = sorted({str(s["fis_yevmiye_no"]) for s in satirlar
-                       if str(s["fis_hesap_kod"]).startswith("720")})
-    if not hedefler:
-        frappe.throw(f"Dönemde 720 kaynak yevmiyesi yok ({ilk}..{son}); aktarılacak fiş bulunamadı")
-    if len(hedefler) > 1:
-        frappe.throw("Dönemde birden çok 720 yevmiyesi var; "
-                     "Maliyet Dagitim.mikro_yevmiye_no ile sabitleyin: " + ", ".join(hedefler))
-    return (hedefler[0],
-            [s for s in satirlar if str(s["fis_yevmiye_no"]) == hedefler[0]],
-            firma)
+    if mikro_fis_no is None:
+        ham = mikro_okuma.read_ledger(ilk, son, accounts=("720",))
+        hedefler = sorted({str(s["fis_yevmiye_no"])
+                           for s in ham.get("satirlar") or []
+                           if s.get("fis_yevmiye_no") is not None})
+        if not hedefler:
+            frappe.throw(f"Dönemde 720 kaynak yevmiyesi yok ({ilk}..{son}); "
+                         "aktarılacak fiş bulunamadı")
+        if len(hedefler) > 1:
+            frappe.throw("Dönemde birden çok 720 yevmiyesi var; "
+                         "Maliyet Dagitim.mikro_yevmiye_no ile sabitleyin: "
+                         + ", ".join(hedefler))
+        mikro_fis_no = hedefler[0]
+    fis = mikro_okuma.read_voucher(ilk, son, mikro_fis_no)
+    satirlar = [dict(s) for s in (fis.get("satirlar") or [])]
+    if not satirlar:
+        frappe.throw(f"Mikro yevmiye {mikro_fis_no} bu dönemde bulunamadı ({ilk}..{son})")
+    firma = "+".join(fis.get("firma_kodlari") or []) or "MIKRO"
+    adlar = _hesap_adlari(s["fis_hesap_kod"] for s in satirlar)
+    for s in satirlar:
+        if not s.get("hesap_ad"):
+            s["hesap_ad"] = adlar.get(str(s["fis_hesap_kod"]), "")
+    return str(fis.get("fis_no") or mikro_fis_no), satirlar, firma
 
 
 def _hesap_baglari(company, kodlar):
@@ -663,60 +715,61 @@ def _satir_deger(satir, alan):
     return getattr(satir, alan, None)
 
 def _taslak_dogrula(je, satirlar, fis_no):
-    """Ö3a: taslak submit EDILMEDEN Mikro fisiyle satir satir dogrulanir.
+    """Ö3a: taslak submit EDILMEDEN Mikro TAM fisiyle satir satir dogrulanir.
 
-    Anahtar (hesap kodu + borç + alacak) kurus hassasiyetinde cokluluk
-    olarak birebir eslesmelidir; her fark throw'da listelenir. Sessiz
-    yamuk onay YASAK (acik karar #16).
+    Anahtar (hesap kodu + borç + alacak) kurus hassasiyetinde cokluluk olarak
+    birebir eslesmelidir (je_kapisi.satir_farklari); her fark throw'da
+    listelenir (hangi hesap, Mikro borç/alacak, JE borç/alacak). Sessiz yamuk
+    onay YASAK (acik karar #16).
     """
-    beklenen = Counter()
-    for s in satirlar:
-        beklenen[(str(s["fis_hesap_kod"]), _para(s["borc"]), _para(s["alacak"]))] += 1
-    je_satirlari = list(je.accounts or [])
-    adlar = sorted({str(_satir_deger(s, "account")) for s in je_satirlari})
-    numaralar = {}
-    if adlar:
-        for h in frappe.get_all("Account", filters={"name": ["in", adlar]},
-                                fields=["name", "account_number"],
-                                limit_page_length=0):
-            numaralar[str(h.name)] = str(h.account_number or "")
-    gercek = Counter()
-    for s in je_satirlari:
-        gercek[(numaralar.get(str(_satir_deger(s, "account")), "?"),
-                _para(_satir_deger(s, "debit")),
-                _para(_satir_deger(s, "credit")))] += 1
-    if beklenen == gercek:
-        return
+    farklar, n_mikro, n_je = je_kapisi.satir_farklari(
+        list(je.accounts or []), satirlar)
+    if farklar:
+        frappe.throw(
+            "Taslak JE satırları Mikro yevmiyesiyle birebir uyuşmuyor "
+            "(yevmiye %s: Mikro %d satır / JE %d satır); fark listesi: %s"
+            % (fis_no, n_mikro, n_je, "; ".join(farklar)))
 
-    def _satir_yaz(imza, adet):
-        kod, borc, alacak = imza
-        ek = " ×%d" % adet if adet > 1 else ""
-        return "%s borç %s alacak %s%s" % (kod, borc, alacak, ek)
 
-    farklar = ["Mikro'da: " + _satir_yaz(i, a)
-               for i, a in sorted((beklenen - gercek).items())]
-    farklar += ["JE'de: " + _satir_yaz(i, a)
-                for i, a in sorted((gercek - beklenen).items())]
-    frappe.throw(
-        "Taslak JE satırları Mikro yevmiyesiyle birebir uyuşmuyor "
-        "(yevmiye %s: Mikro %d satır / JE %d satır); fark listesi: %s"
-        % (fis_no, sum(beklenen.values()), sum(gercek.values()),
-           "; ".join(farklar)))
+def _degisiklik_kontrol(je, satirlar, fis_no):
+    """TRANSFERRED'da kaynak degisiklik kontrolu — SALT OKUNUR, yazma YOK.
+
+    Submit edilmis JE satirlari guncel TAM fisle (770 dahil) karsilastirilir;
+    fark varsa throw: 'kaynak değişti — Mikro fişi ERPNext'tekiyle birebir
+    değil' + fark listesi. Esitse cagri sessizce gecer (yazma yapilmaz).
+    """
+    farklar, n_mikro, n_je = je_kapisi.satir_farklari(
+        list(je.accounts or []), satirlar)
+    if farklar:
+        frappe.throw(
+            "kaynak değişti — Mikro fişi ERPNext'tekiyle birebir değil "
+            "(yevmiye %s: Mikro %d satır / JE %d satır); fark listesi: %s"
+            % (fis_no, n_mikro, n_je, "; ".join(farklar)))
 
 
 @frappe.whitelist()
 def transfer_720(name, onay_770=False):
-    """720 kaynak fisini ERPNext'e aktarir (Journal Entry kur/onayla) — Task 3.2.
+    """720 kaynak fişini KONTROL EDER / aktarir — 'yoksa yaz, varsa degisiklik kontrolu'.
 
-    - DRAFT_ONLY: mevcut taslak SAHIPLENIR ve onaylanir (yeni kayit kurulmaz).
-      Onaydan ONCE taslak icerigi Mikro fisiyle satir satir dogrulanir (ret
-      bulgusu Ö3a): hesap kodu + borç + alacak kurus hassasiyetinde birebir
-      eslesmezse fark listesiyle throw. Taslakta 770 satiri varsa (acik karar
-      #16) onay_770=True verilmedikçe submit EDİLMEZ (Ö3b) — fail-closed.
-    - MISSING: Mikro yevmiye satirlarindan JE kurulur ve onaylanir. AMA fis 770
-      satiri tasiyorsa yol KAPALIDIR (ret bulgusu K1, acik karar §7 #15):
-      JE'nin 770 dahil TAM fisi aynalamasi gerekir; sessiz yamuk JE kurulmaz.
-    - TRANSFERRED: hicbir sey yapilmaz, rapor doner (mukerrer koruma).
+    KULLANICI KARARI (24.11.2026, Selçuk ÇALIŞKAN): (a) 720 kaynak fişi HER
+    ZAMAN kontrol edilir — yoksa YAZILIR, varsa DEGISIKLIK KONTROLU yapilir;
+    (b) JE, Mikro fişinin TAM aynasıdır (770 dahil, kuruş birebir). Eski
+    fail-closed (onay_770 sarti) KALDIRILDI; onay_770 parametresi geriye
+    uyum icin imzada durur, HICBIR sarti degistirmez.
+
+    - MISSING     : read_voucher ile tam fiş aynalanir (JE kur + submit).
+      Borç=alacak kuruş birebir degilse throw; submit sonrası GL Entry > 0
+      dogrulanir, yalniz o zaman belgeye yazilir.
+    - DRAFT_ONLY  : taslak satirlari tam fişle kuruş düzeyinde karsilastirilir
+      (_taslak_dogrula); fark varsa throw + fark listesi (hangi hesap, Mikro
+      borç/alacak, JE borç/alacak); esitse taslak SAHIPLENIR + submit + GL
+      dogrulama.
+    - TRANSFERRED : DEGISIKLIK KONTROLU — submit edilmis JE satirlari guncel
+      tam fişle karsilastirilir (_degisiklik_kontrol); fark varsa throw
+      ('kaynak değişti — Mikro fişi ERPNext'tekiyle birebir değil', fark
+      listesiyle); esitse YAZMA YAPILMAZ, {durum: 'degisiklik_yok'} raporu.
+
+    Rapor 'etki_770' alanini tasimaya devam eder (satir sayisi + tutar).
     Donem kilidi (ret bulgusu Ö2): islem boyunca period_key satiri kilitlidir.
     MALIYET_DRYRUN=1: HIC yazma yapilmaz; yalniz dogrulama raporu doner
     (dogrulamalar yine calisir — hatali icerik dryrun'da da throw olur).
@@ -731,48 +784,39 @@ def transfer_720(name, onay_770=False):
     pin = str(md.mikro_yevmiye_no) if md.mikro_yevmiye_no else None
     _donem_kilidi(md.company, ilk, son)                 # Ö2: check-then-act kilidi
     gate = je_kapisi.gate_state(md.company, ilk, son, pin)
-    onay = _onay_bayragi(onay_770)                      # Ö3c
     kuru = os.environ.get("MALIYET_DRYRUN") == "1"
-    rapor = {"name": name, "dryrun": kuru, "islem": None, "gate": gate,
-             "je": None, "je_docstatus": None, "gl_rows": 0,
+    rapor = {"name": name, "dryrun": kuru, "islem": None, "durum": None,
+             "gate": gate, "je": None, "je_docstatus": None, "gl_rows": 0,
              "mikro_fis_no": gate.get("mikro_fis_no")}
 
-    if gate["durum"] == "TRANSFERRED":
-        rapor["islem"] = "zaten_aktarildi"
-        rapor["je"] = gate["aday_je"]
-        rapor["je_docstatus"] = gate["je_docstatus"]
-        rapor["gl_rows"] = gate["gl_rows"]
-        return rapor
-
-    fis_no, satirlar, firma = _kaynak_yevmiye(ilk, son, pin)
+    fis_no, satirlar, firma = _kaynak_yevmiye(ilk, son, pin)   # TAM fiş (770 dahil)
     adet_770, tutar_770 = _etki_770(satirlar)           # raporda 770 etkisi
     rapor["mikro_fis_no"] = str(fis_no)
     rapor["etki_770"] = {"satir_sayisi": adet_770, "tutar": _para(tutar_770)}
 
+    if gate["durum"] == "TRANSFERRED":
+        je = frappe.get_doc("Journal Entry", gate["aday_je"])
+        _degisiklik_kontrol(je, satirlar, fis_no)        # farkta throw; esitte yazma YOK
+        rapor["durum"] = "degisiklik_yok"
+        rapor["islem"] = "degisiklik_yok"
+        rapor["je"] = je.name
+        rapor["je_docstatus"] = int(je.docstatus)
+        rapor["gl_rows"] = gate["gl_rows"]
+        return rapor
+
     if gate["durum"] == "DRAFT_ONLY":
         je = frappe.get_doc("Journal Entry", gate["aday_je"])
         rapor["je"] = je.name
-        _taslak_dogrula(je, satirlar, fis_no)           # Ö3a
-        if adet_770 and not onay:                       # Ö3b: fail-closed
-            frappe.throw(
-                "Taslak submit edilmedi: 770 satırları %d satır / %s TL ve "
-                "770'in GL'ye yazılması açık karar #16 ile onaylı değil "
-                "(gerekçe: 770 kapsam dışıdır, GL'ye yazımı müşavir kararı "
-                "gerektirir, taslak onaylanırsa %s TL gider yazılır); "
-                "onaylıyorsanız transfer_720(name, onay_770=True) ile tekrar "
-                "deneyin" % (adet_770, _para(tutar_770), _para(tutar_770)))
+        _taslak_dogrula(je, satirlar, fis_no)            # Ö3a: tam fişle kuruş kontrolü
         if kuru:
             rapor["islem"] = "taslak_onaylanacak_dryrun"
+            rapor["durum"] = "taslak_onaylanacak"
             return rapor
         if int(je.docstatus) == 0:
             je.submit()
         rapor["islem"] = "taslak_sahiplenip_onaylandi"
+        rapor["durum"] = "taslak_onaylandi"
     else:
-        if adet_770:                                    # K1: fail-closed
-            frappe.throw(
-                "MISSING yolu kapalı: JE'nin 770 dahil tam fişi aynalaması "
-                "gerekiyor — açık karar §7 #15; Mikro fişte 770 satırı var: "
-                "%d satır / %s TL" % (adet_770, _para(tutar_770)))
         aciklama = _aciklama(firma, fis_no, ilk, son)
         _mukerrer_kontrol(fis_no, aciklama, md.company, ilk, son)   # Ö4
         govde = _je_govdesi(md.company, ilk, son, fis_no, firma, satirlar)
@@ -780,11 +824,13 @@ def transfer_720(name, onay_770=False):
         rapor["je_satir_sayisi"] = len(govde["accounts"])
         if kuru:
             rapor["islem"] = "yeni_je_hazirlandi_onaylanmadi_dryrun"
+            rapor["durum"] = "je_hazirlandi"
             return rapor
         je = frappe.get_doc(govde)
         je.save()
         je.submit()
         rapor["islem"] = "yeni_je_kuruldu_onaylandi"
+        rapor["durum"] = "je_aktarildi"
         rapor["je"] = je.name
 
     gl = je_kapisi._gl_satir(rapor["je"])
@@ -811,7 +857,7 @@ def _donem_al(name, from_date, to_date):
 
 
 def _onizleme_hesapla(company, ilk, son, pool_730_duzeltme=Decimal("0.00"),
-                      kaynak=None, uretim=None, dahil_et=None):
+                      kaynak=None, uretim=None, dahil_et=None, haric=None):
     """KAPISIZ ic hesap (Task 3.3) — belge YAZMAZ, yalniz dagitim onizlemesi.
 
     get_source + get_production_entries ciktilari uzerinden 720 ve 730
@@ -819,6 +865,12 @@ def _onizleme_hesapla(company, ilk, son, pool_730_duzeltme=Decimal("0.00"),
     sum(pay) == havuz kuruş birebir). Kg katsayisi eksik/sorunlu satir
     varsa dagitim DURUR (frappe.throw, eksik liste mesajda gorunur) —
     kural: eksik katsayida dagitim durur.
+
+    GÖREV B: haric = stock_entry_item listesi (satır bazında hariç tutma).
+    uretim verilmemisken get_production_entries'e AYNI filtre gecilir; kg
+    havuzu ve pay dagitimi YALNIZ kalan satirlarla yapilir (haric=True
+    bayrakli satirlar guvenlik icin burada da suzulur). ozet'e 'haric_kg'
+    + 'haric_satir_sayisi' eklenir; Σ pay = havuz kurali korunur.
 
     pool_730_duzeltme (ACIK KARAR #17, cift sayim 555.744,37) TEK noktadan
     dusulur: havuz_730 = Mikro 730 neti - duzeltme; rapor 'pool_730'
@@ -830,20 +882,19 @@ def _onizleme_hesapla(company, ilk, son, pool_730_duzeltme=Decimal("0.00"),
     """
     kaynak = get_source(ilk, son) if kaynak is None else kaynak
     if uretim is None:
-        # dahil_et yalniz istendiginde gecilir (eski 2 parametreli cagri
-        # sekilleriyle geriye donuk uyum — Task 6.2).
-        uretim = (get_production_entries(ilk, son, dahil_et=dahil_et)
-                  if _onay_bayragi(dahil_et) else get_production_entries(ilk, son))
+        uretim = get_production_entries(ilk, son, dahil_et=dahil_et, haric=haric)
     sorunlu = {}
     for s in (uretim.get("katsayi_eksik") or []) + (uretim.get("hatalar") or []):
-        sorunlu[id(s)] = s
+        if not s.get("haric"):
+            sorunlu[id(s)] = s
     if sorunlu:
         liste = "; ".join(
             f"{s['stock_entry']}/{s['stock_entry_item']} {s['item_code']} "
             f"({s['uom']} {s['stock_qty']}, katsayı {s['kg_katsayi']})"
             for s in sorunlu.values())
         frappe.throw("Kg katsayısı eksik/sorunlu satır var, dağıtım durur: " + liste)
-    satirlar = uretim.get("satirlar") or []
+    satirlar = [s for s in (uretim.get("satirlar") or []) if not s.get("haric")]
+    haric_satirlar = [s for s in (uretim.get("haric_satirlar") or [])]
     if not satirlar:
         frappe.throw(f"Dağıtılacak üretim satırı yok ({ilk}..{son})")
 
@@ -881,6 +932,9 @@ def _onizleme_hesapla(company, ilk, son, pool_730_duzeltme=Decimal("0.00"),
         "ozet": {
             "kalem_sayisi": len(kalemler),
             "kg_total": round(sum(kgler), KG_ONEDALIK),
+            "haric_kg": round(sum((float(s.get("kg") or 0) for s in haric_satirlar)),
+                              KG_ONEDALIK),
+            "haric_satir_sayisi": len(haric_satirlar),
             "pool_720": _para(havuz_720),
             "pool_730": _para(havuz_730),
             "pool_730_ham": _para(havuz_730_ham),
@@ -889,11 +943,12 @@ def _onizleme_hesapla(company, ilk, son, pool_730_duzeltme=Decimal("0.00"),
             "pay_730_toplam": _toplam("pay_730"),
             "pay_total_toplam": _toplam("pay_total"),
         },
+        "haric_uyarilar": list(uretim.get("haric_uyarilar") or []),
     }
 
 
 @frappe.whitelist()
-def preview(name=None, from_date=None, to_date=None, dahil_et=None):
+def preview(name=None, from_date=None, to_date=None, dahil_et=None, haric=None):
     """Kapi + dagitim onizlemesi (Task 3.3) — HIC belge yazmaz.
 
     Kapı kuralı (Task 3.3): gate_state != 'TRANSFERRED' ise
@@ -902,6 +957,10 @@ def preview(name=None, from_date=None, to_date=None, dahil_et=None):
     Dagitim kaydi varsa yeni dagitim DURUR (frappe.throw). Maliyetlenmis
     fis uyariyi BLOKLAMAZ — 'uyarilar' listesi doner, karar kullaniciya
     aittir (dahil_et=1 ile dagitima alinabilir).
+    GÖREV B: haric = stock_entry_item listesi (virgüllü metin de kabul) —
+    get_production_entries'e AYNI filtre gecilir; kg havuzu ve pay dagitimi
+    YALNIZ kalan satirlarla yapilir, ozet 'haric_kg'/'haric_satir_sayisi'
+    tasir. Bilinmeyen satir adlari 'uyarilar' listesinde acikca doner.
     Kapi gecerse _onizleme_hesapla kalem satirlarini (stock_entry,
     stock_entry_item, item_code, item_name, uom, stock_qty, kg_katsayi, kg,
     pay_720, pay_730, pay_total) ve ozeti doner.
@@ -911,7 +970,7 @@ def preview(name=None, from_date=None, to_date=None, dahil_et=None):
     kapsam = kapsam_durumu(ilk, son)                 # Task 6.2 gostergeleri
     _cakisma_zorunlu(company, ilk, son, haric_name=name)   # ortak blokaj
     gate = _kapi_zorunlu(company, ilk, son)
-    sonuc = _onizleme_hesapla(company, ilk, son, dahil_et=dahil_et)
+    sonuc = _onizleme_hesapla(company, ilk, son, dahil_et=dahil_et, haric=haric)
     uyarilar = []
     if kapsam["maliyetlenmis_fisler"] and not _onay_bayragi(dahil_et):
         uyarilar.append(
@@ -919,6 +978,7 @@ def preview(name=None, from_date=None, to_date=None, dahil_et=None):
             + ", ".join("%s (%s)" % (f["stock_entry"], f["lcv"])
                         for f in kapsam["maliyetlenmis_fisler"])
             + " — dağıtıma almak için dahil_et=1")
+    uyarilar.extend(sonuc.get("haric_uyarilar") or [])
     sonuc["uyarilar"] = uyarilar
     sonuc["kapi"] = gate
     return sonuc
@@ -1125,9 +1185,15 @@ def _onay_dogrula(name, md):
     """Task 5.2 adim 2: submit ONCESI uc assertion (biri tutmazsa throw).
 
     (1) Mikro snapshot = yeni okuma, (2) kg katsayisi = kart, (3) Σ pay = havuz.
+    Yeni okuma, snapshot'in ALINDIGI filtreyle ayni yapilir: belgede 'haric'
+    child'inda kayitli satirlar varsa ayni haric listesiyle okunur (aksi halde
+    kalem kg toplami yanlislikla farkli cikar — GÖREV B).
     """
     from yls_sayim.yelsoft_sym import lcv_olustur
-    taze = lcv_olustur.snapshot_yaz(name, dryrun=True)   # yeni okuma (Mikro)
+    haric = [str(_satir_deger(s, "stock_entry_item") or "").strip()
+             for s in (md.get("haric") or [])
+             if str(_satir_deger(s, "stock_entry_item") or "").strip()]
+    taze = lcv_olustur.snapshot_yaz(name, dryrun=True, haric=haric or None)
     return {"snapshot": _snapshot_dogrula(md, taze),
             "katsayi": _katsayi_dogrula(md),
             "pay": _pay_dogrula(md, taze)}

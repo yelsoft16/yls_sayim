@@ -286,7 +286,7 @@ class Kurulum(unittest.TestCase):
         lcv_olustur.frappe = self.sahte
         self.taze = taze_rapor()          # testler bunu bozarak fark yaratir
 
-        def _sahte_snapshot_yaz(name, dryrun=False):
+        def _sahte_snapshot_yaz(name, dryrun=False, **kw):
             rapor = deepcopy(self.taze)
             rapor["dryrun"] = bool(dryrun)
             return rapor

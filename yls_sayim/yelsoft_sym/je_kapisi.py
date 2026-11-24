@@ -16,6 +16,7 @@ kalan tuhaf durum da "aktarıldı" DEĞİLDİR (kapı kapalı kalır).
 SALT-OKUNUR: yalnız okuma (frappe.get_all / frappe.db.count / Mikro SELECT).
 Bu modülde belge kurma, onaylama ve commit YOKTUR.
 """
+from collections import Counter
 from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
@@ -131,6 +132,73 @@ def _gl_satir(je_adi):
     """JE'nin GL Entry satır sayısı (yalnız okuma)."""
     return frappe.db.count("GL Entry",
                            {"voucher_type": "Journal Entry", "voucher_no": je_adi}) or 0
+
+
+def _satir_deger(satir, alan):
+    """JE accounts satırı hem sözlük (govde) hem belge satırı olabilir."""
+    if isinstance(satir, dict):
+        return satir.get(alan)
+    return getattr(satir, alan, None)
+
+
+def _imza_kumeleri(satirlar, mikro_mu):
+    """(Counter{(kod, borç, alacak): adet}, {kod: Counter}) — kuruş imzaları."""
+    imzalar, hesaplar = Counter(), {}
+    for s in satirlar or ():
+        if mikro_mu:
+            kod = str(_satir_deger(s, "fis_hesap_kod") or "")
+            borc, alacak = _para(_satir_deger(s, "borc")), _para(_satir_deger(s, "alacak"))
+        else:
+            hesap = str(_satir_deger(s, "account") or "")
+            kayit = frappe.get_all(
+                "Account", filters={"name": hesap},
+                fields=["account_number"], limit_page_length=1) if hesap else []
+            kod = str(kayit[0].account_number or "") if kayit else "?"
+            borc = _para(_satir_deger(s, "debit"))
+            alacak = _para(_satir_deger(s, "credit"))
+        imza = (kod, borc, alacak)
+        imzalar[imza] += 1
+        hesaplar.setdefault(kod, Counter())[imza] += 1
+    return imzalar, hesaplar
+
+
+def _taraf_yaz(imzalar):
+    """Bir hesabın satır imzaları → 'borç X alacak Y (+ borç X alacak Y ×n)'."""
+    if not imzalar:
+        return "—"
+    parcalar = []
+    for (kod, borc, alacak), adet in sorted(imzalar.items()):
+        metin = "borç %s alacak %s" % (borc, alacak)
+        if adet > 1:
+            metin += " ×%d" % adet
+        parcalar.append(metin)
+    return " + ".join(parcalar)
+
+
+def satir_farklari(je_satirlari, satirlar):
+    """JE accounts satırları ↔ Mikro TAM fişi kuruş farkları (SALT OKUNUR).
+
+    Anahtar (hesap kodu + borç + alacak) kuruş hassasiyetinde çokluluk olarak
+    birebir eşleşmelidir; JE tarafında hesap kodu Account.account_number ile
+    çözülür. Dönüş: (fark_metinleri, mikro_satır_sayısı, je_satır_sayısı);
+    fark_metinleri BOŞSA iki taraf BİREBİRDİR.
+
+    Her fark satırı 'hangi hesap, Mikro borç/alacak, JE borç/alacak' bilgisini
+    taşır: '335.01.0001: Mikro borç 0.00 alacak 2500000.00 / JE borç 0.00
+    alacak 2500000.01'. Kullanım: taslak doğrulaması (DRAFT_ONLY) ve kaynak
+    değişiklik kontrolü (TRANSFERRED) — bu modülde yazma/commit YOKTUR.
+    """
+    beklenen, beklenen_hesap = _imza_kumeleri(satirlar, mikro_mu=True)
+    gercek, gercek_hesap = _imza_kumeleri(je_satirlari, mikro_mu=False)
+    if beklenen == gercek:
+        return [], sum(beklenen.values()), sum(gercek.values())
+    farklar = []
+    for kod in sorted(set(beklenen_hesap) | set(gercek_hesap)):
+        b, g = beklenen_hesap.get(kod, Counter()), gercek_hesap.get(kod, Counter())
+        if b == g:
+            continue
+        farklar.append("%s: Mikro %s / JE %s" % (kod, _taraf_yaz(b), _taraf_yaz(g)))
+    return farklar, sum(beklenen.values()), sum(gercek.values())
 
 
 def gate_state(company, from_date, to_date, mikro_fis_no=None):

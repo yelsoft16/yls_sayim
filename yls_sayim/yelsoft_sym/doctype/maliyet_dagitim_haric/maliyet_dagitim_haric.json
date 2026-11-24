@@ -1,0 +1,67 @@
+{
+ "autoname": "hash",
+ "creation": "2026-11-24",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "fields": [
+  {
+   "fieldname": "stock_entry",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Stock Entry",
+   "options": "Stock Entry"
+  },
+  {
+   "fieldname": "stock_entry_item",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Stock Entry Kalem"
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "\u00dcr\u00fcn Kodu",
+   "options": "Item"
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "\u00dcr\u00fcn Ad\u0131"
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Data",
+   "label": "Birim"
+  },
+  {
+   "fieldname": "stock_qty",
+   "fieldtype": "Float",
+   "label": "Miktar"
+  },
+  {
+   "fieldname": "kg",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Kg",
+   "precision": "3"
+  },
+  {
+   "fieldname": "neden",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Hari\u00e7 Tutma Nedeni"
+  }
+ ],
+ "istable": 1,
+ "modified": "2026-11-24",
+ "modified_by": "Administrator",
+ "module": "Yelsoft SYM",
+ "name": "Maliyet Dagitim Haric",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}

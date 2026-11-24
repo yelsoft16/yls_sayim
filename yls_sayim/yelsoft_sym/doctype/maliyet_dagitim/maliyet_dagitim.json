@@ -117,6 +117,12 @@
    "options": "Maliyet Dagitim Repost"
   },
   {
+   "fieldname": "haric",
+   "fieldtype": "Table",
+   "label": "Hari\u00e7 Tutulan \u00dcretim Sat\u0131rlar\u0131",
+   "options": "Maliyet Dagitim Haric"
+  },
+  {
    "fieldname": "note",
    "fieldtype": "Small Text",
    "label": "Not"

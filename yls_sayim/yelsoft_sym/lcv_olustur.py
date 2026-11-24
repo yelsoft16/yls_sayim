@@ -264,20 +264,58 @@ def _masraf_dogrula(masraflar, hesaplar, pool_720, pool_730):
 
 # --------------------------------------------------------------- ana islevler
 
-def snapshot_yaz(name, pool_730_duzeltme=POOL_730_DUZELTME, dryrun=False):
-    """Maliyet Dagitim'e snapshot yazar (kaynak + kalem + toplamlar).
+def _haric_satirlari(ham_satirlar, neden):
+    """Maliyet Dagitim Haric child satirlari (GÖREV B).
+
+    Alanlar (child semasi): stock_entry, stock_entry_item, item_code,
+    item_name, uom, stock_qty, kg, neden. neden: TEK METIN (hepsine ayni) ya
+    da {stock_entry_item: neden} sozlugu (sozlukte olmayan satirin nedeni bos).
+    """
+    if isinstance(neden, dict):
+        def neden_al(s):
+            return str(neden.get(str(s.get("stock_entry_item")) or "", "") or "")
+    else:
+        metin = "" if neden is None else str(neden)
+
+        def neden_al(s):
+            return metin
+    return [{
+        "stock_entry": s.get("stock_entry"),
+        "stock_entry_item": s.get("stock_entry_item"),
+        "item_code": s.get("item_code"),
+        "item_name": s.get("item_name"),
+        "uom": s.get("uom"),
+        "stock_qty": s.get("stock_qty"),
+        "kg": s.get("kg"),
+        "neden": neden_al(s),
+    } for s in ham_satirlar or ()]
+
+
+# --------------------------------------------------------------- ana islevler
+
+def snapshot_yaz(name, pool_730_duzeltme=POOL_730_DUZELTME, dryrun=False,
+                 haric=None, neden=None):
+    """Maliyet Dagitim'e snapshot yazar (kaynak + kalem + haric + toplamlar).
 
     ``status='Previewed'``; docstatus 0 kalir, submit YOK. dryrun=True'da
     HIC yazmaz, dogrulama raporu dondurur. pool_730_duzeltme (ACIK KARAR #17)
     tek noktadan dusulur: 730 paylari ve ``pool_730`` alani duzeltilmis
     degeri tasir; ``pool_730_ham`` raporda Mikro netini korur.
+
+    GÖREV B: haric = stock_entry_item listesi (satir bazında hariç tutma) +
+    neden (tek metin ya da {stock_entry_item: neden}). Hariç satirlar
+    ``Maliyet Dagitim.haric`` child'ina yazilir (stock_entry, stock_entry_item,
+    item_code, item_name, uom, stock_qty, kg, neden) ve ``kalem`` tablosuna
+    KONMAZ — dolayisiyla LCV'ye de girmez (lcv_taslak degismemistir). Rapor
+    ``haric_satir`` sayisini tasir; kg/pay hesabi YALNIZ kalan satirlarla
+    yapilir (Σ pay = havuz kurali korunur).
     """
     md = frappe.get_doc("Maliyet Dagitim", name)
     company = md.get("company")
     ilk, son = str(md.get("period_from"))[:10], str(md.get("period_to"))[:10]
 
     kaynak = api.get_source(ilk, son)
-    uretim = api.get_production_entries(ilk, son)
+    uretim = api.get_production_entries(ilk, son, haric=haric)
     hesap = api._onizleme_hesapla(
         company, ilk, son, pool_730_duzeltme=pool_730_duzeltme,
         kaynak=kaynak, uretim=uretim)
@@ -292,6 +330,8 @@ def snapshot_yaz(name, pool_730_duzeltme=POOL_730_DUZELTME, dryrun=False):
     kaynak_satirlari = _kaynak_satirlari(
         kaynak.get("satirlar") or [], hesap_haritasi, ts)
     kalem_satirlari = _kalem_satirlari(hesap["kalemler"], giderler.get("720"))
+    haric_satirlari = _haric_satirlari(
+        uretim.get("haric_satirlar") or [], neden)
     _pay_dogrula(kalem_satirlari, pool_720, pool_730)
 
     rapor = {
@@ -302,7 +342,9 @@ def snapshot_yaz(name, pool_730_duzeltme=POOL_730_DUZELTME, dryrun=False):
         "docstatus": 0,
         "kaynak_satir": len(kaynak_satirlari),
         "kalem_satir": len(kalem_satirlari),
+        "haric_satir": len(haric_satirlari),
         "kg_total": ozet["kg_total"],
+        "haric_kg": ozet.get("haric_kg"),
         "pool_720": ozet["pool_720"],
         "pool_730": ozet["pool_730"],
         "pool_730_ham": ozet["pool_730_ham"],
@@ -311,12 +353,15 @@ def snapshot_yaz(name, pool_730_duzeltme=POOL_730_DUZELTME, dryrun=False):
         "pay_730_toplam": ozet["pay_730_toplam"],
         "kaynak": kaynak_satirlari,
         "kalem": kalem_satirlari,
+        "haric": haric_satirlari,
+        "haric_tanimsiz": uretim.get("haric_tanimsiz") or [],
     }
     if dryrun:
         return rapor
 
     md.set("kaynak", kaynak_satirlari)
     md.set("kalem", kalem_satirlari)
+    md.set("haric", haric_satirlari)
     md.kg_total = ozet["kg_total"]
     md.pool_720 = float(pool_720)
     md.pool_730 = float(pool_730)

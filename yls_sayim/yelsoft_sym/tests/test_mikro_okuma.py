@@ -345,6 +345,130 @@ class TestDonemDilimleme(unittest.TestCase):
         self.assertIn("fis_tarih < '20260121'", govde["SQLSorgu"])
 
 
+class TestReadVoucher(unittest.TestCase):
+    """read_voucher: tek yevmiye fişinin TUM satirlari (770 DAHIL, kirma yok).
+
+    Bu mod YALNIZ JE aynası içindir (kullanıcı kararı 24.11.2026): havuz /
+    dağıtım hesapları read_ledger ile 770 dışlanarak yapılır. Karşılaştırmalı
+    test: AYNI fixture ile read_voucher 770'i DÖNDÜRÜR, read_ledger DÖNDÜRMEZ.
+    """
+
+    SAHTE_SATIRLARI = [
+        _sahte_ham_satir("720.01.0001", 2556842.54, yevmiye=7102, satir_no=1),
+        _sahte_ham_satir("730.05.0002", 525755.79, yevmiye=7102, satir_no=2),
+        _sahte_ham_satir("770.02.0001", 994006.41, yevmiye=7102, satir_no=3),
+        _sahte_ham_satir("369.01.0003", -4076604.74, yevmiye=7102, satir_no=4),
+    ]
+
+    def setUp(self):
+        self._eski = mikro_okuma._istek_gonder
+        govde_gorulen = []
+
+        def sahte_istek(govde, timeout):
+            govde_gorulen.append(govde)
+            return _sahte_yanit(list(self.SAHTE_SATIRLARI))
+
+        mikro_okuma._istek_gonder = sahte_istek
+        self.govde_gorulen = govde_gorulen
+
+    def tearDown(self):
+        mikro_okuma._istek_gonder = self._eski
+
+    def test_770_read_voucher_dondurur_read_ledger_dondurmez(self):
+        # AYNI fixture, iki okuma modu: JE aynası kırpma YOK, havuz kırpar.
+        vesika = mikro_okuma.read_voucher("2026-10-01", "2026-10-31", 7102)
+        defter = read_ledger("2026-10-01", "2026-10-31")
+        self.assertEqual([s["fis_hesap_kod"] for s in vesika["satirlar"]],
+                         ["720.01.0001", "730.05.0002", "770.02.0001", "369.01.0003"])
+        self.assertEqual(len([s for s in vesika["satirlar"]
+                              if s["fis_hesap_kod"].startswith("770")]), 1)
+        self.assertEqual([s for s in defter["satirlar"]
+                          if s["fis_hesap_kod"].startswith("770")], [])
+        self.assertEqual(len(defter["satirlar"]), 3)
+
+    def test_satir_alanlari(self):
+        vesika = mikro_okuma.read_voucher("2026-10-01", "2026-10-31", 7102)
+        for satir in vesika["satirlar"]:
+            self.assertEqual(
+                set(satir),
+                {"fis_yevmiye_no", "fis_satir_no", "fis_tarih", "fis_hesap_kod",
+                 "hesap_ad", "aciklama", "borc", "alacak", "net"})
+        self.assertEqual(vesika["satirlar"][0]["fis_yevmiye_no"], 7102)
+        self.assertEqual(vesika["satirlar"][0]["aciklama"], "sahte")
+
+    def test_toplamlar_ve_denk(self):
+        vesika = mikro_okuma.read_voucher("2026-10-01", "2026-10-31", 7102)
+        self.assertEqual(vesika["borc_toplam"], Decimal("4076604.74"))
+        self.assertEqual(vesika["alacak_toplam"], Decimal("4076604.74"))
+        self.assertTrue(vesika["denk"])
+
+    def test_dengesiz_fis_denk_false(self):
+        bozuk = [dict(s) for s in self.SAHTE_SATIRLARI]
+        bozuk[3] = _sahte_ham_satir("369.01.0003", -4076604.73, yevmiye=7102, satir_no=4)
+        mikro_okuma._istek_gonder = lambda govde, timeout: _sahte_yanit(bozuk)
+        vesika = mikro_okuma.read_voucher("2026-10-01", "2026-10-31", 7102)
+        self.assertFalse(vesika["denk"])
+        self.assertNotEqual(vesika["borc_toplam"], vesika["alacak_toplam"])
+
+    def test_baska_fisin_satiri_karismaz(self):
+        # Yanlış fiş satırı transporttan gelse bile süzülür (fis_no savunması).
+        karisik = list(self.SAHTE_SATIRLARI) + [
+            _sahte_ham_satir("720.01.0001", 99.0, yevmiye=9999, satir_no=1)]
+        mikro_okuma._istek_gonder = lambda govde, timeout: _sahte_yanit(karisik)
+        vesika = mikro_okuma.read_voucher("2026-10-01", "2026-10-31", 7102)
+        self.assertEqual(len(vesika["satirlar"]), 4)
+        bos = mikro_okuma.read_voucher("2026-10-01", "2026-10-31", 4242)
+        self.assertEqual(bos["satirlar"], [])
+        self.assertTrue(bos["denk"])
+
+    def test_imza_firma_parametresi_yok(self):
+        self.assertEqual(
+            tuple(inspect.signature(mikro_okuma.read_voucher).parameters),
+            ("from_date", "to_date", "fis_no"))
+        for ad in inspect.signature(mikro_okuma.read_voucher).parameters:
+            self.assertNotIn("firma", ad)
+
+    def test_docstring_je_aynasi_uyarisi(self):
+        doc = mikro_okuma.read_voucher.__doc__ or ""
+        self.assertIn("YALNIZ JE aynası", doc)
+        self.assertIn("KULLANILMAZ", doc)
+
+    def test_sorgu_salt_okunur_kirma_yok(self):
+        sql = mikro_okuma._vesika_sorgu_kur(date(2026, 10, 1), date(2026, 10, 31), 7102)
+        self.assertTrue(sql.strip().upper().startswith("SELECT"))
+        self.assertIsNone(mikro_okuma._salt_okunur_denetim(sql))
+        self.assertNotIn("NOT LIKE", sql)          # 770 KIRPILMAZ (JE aynası)
+        self.assertNotIn("LIKE '7", sql)           # hesap önek filtresi YOK
+        self.assertIn("fis_yevmiye_no = '7102'", sql)
+        self.assertIn("'20261001'", sql)           # yarı-açık aralık, 'yyyymmdd'
+        self.assertIn("'20261101'", sql)
+        self.assertNotIn("BETWEEN", sql.upper())
+        self.assertIsNone(re.search(r"'\d{4}-\d{2}-\d{2}", sql),
+                          "tireli tarih literali gün/ay takasına uğrar")
+
+    def test_fis_no_dogrulama(self):
+        for bozuk in ("7102;--", "abc", "", "7 102", "7102' OR 1=1", None, -5):
+            with self.subTest(fis_no=bozuk):
+                with self.assertRaises(ValueError):
+                    mikro_okuma._vesika_sorgu_kur(
+                        date(2026, 10, 1), date(2026, 10, 31), bozuk)
+
+    def test_firma_haritasi_ve_donem_dilimleri_ayni(self):
+        mikro_okuma.read_voucher("2025-12-15", "2026-01-15", 5)
+        self.assertEqual(len(self.govde_gorulen), 2)
+        ilk, ikinci = self.govde_gorulen
+        self.assertEqual(ilk["Mikro"]["FirmaKodu"], "FURLTD")
+        self.assertEqual(ilk["Mikro"]["CalismaYili"], 2025)
+        self.assertEqual(ikinci["Mikro"]["FirmaKodu"], "FURLTD2026")
+        self.assertEqual(ikinci["Mikro"]["CalismaYili"], 2026)
+        self.assertIn("fis_tarih < '20260101'", ilk["SQLSorgu"])
+        self.assertIn("fis_tarih >= '20260101'", ikinci["SQLSorgu"])
+
+    def test_tarih_sirasi_kontrolu(self):
+        with self.assertRaises(ValueError):
+            mikro_okuma.read_voucher("2026-10-31", "2026-10-01", 7102)
+
+
 @unittest.skipUnless(CANLI, "canlı ağ testi; MIKRO_LIVE=1 ile koş")
 class TestCanli(unittest.TestCase):
     """Kabul hedefi: Ekim 2026, FURLTD2026, fis_iptal=0 (24.11.2026 ölçümü)."""

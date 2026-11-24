@@ -18,6 +18,10 @@ Tuzaklar (olculmus, 24.11.2026):
 - Fiş kimligi fis_yevmiye_no'dur; fis_sira_no DEGILDIR.
 - fis_meblag0 isaretli meblağdir: pozitif -> Borc, negatif -> Alacak.
 - 770 giderleri kapsam disidir ve istenirse de sert sekilde dislanir.
+- IKI OKUMA MODU VARDIR (kullanici karari 24.11.2026): read_ledger havuz /
+  dagitim icindir ve 770'i dislar; read_voucher YALNIZ JE aynasi icindir ve
+  fişi KIRPMADAN (770 dahil) dondurur. Karistirmak ya da tek sorguyla ikisini
+  uretmek ya eksik ya cift sayan sonuc verir.
 """
 import hashlib
 import json
@@ -40,6 +44,7 @@ FIRMA_HARITASI = {2026: "FURLTD2026"}   # yeni yil acilinca buraya satir eklenir
 HARIC_ONEKLER = ("770",)
 
 _ONEK_DESENI = re.compile(r"[0-9]{1,10}")
+_FIS_NO_DESENI = re.compile(r"[0-9]{1,12}")
 
 # Yasak fiiller parcalardan kurulur: bu modulun kaynak metninde yazma fiili
 # hic gecmesin (test_mikro_okuma grep testi), yine de calisma aninda denetlensin.
@@ -161,6 +166,37 @@ def _sorgu_kur(ilk, son, hesaplar):
         "ORDER BY fis_tarih, fis_yevmiye_no, fis_satir_no"
     )
 
+
+def _fis_no_al(fis_no):
+    """Yevmiye fiş no → SQL'e guvenle yazilabilen rakam metni (hata: ValueError)."""
+    metin = str(fis_no if fis_no is not None else "").strip()
+    if not _FIS_NO_DESENI.fullmatch(metin):
+        raise ValueError(f"fis_no gecersiz: {fis_no!r} (1-12 haneli sayi bekleniyor)")
+    return metin
+
+def _vesika_sorgu_kur(ilk, son, fis_no):
+    """Tek yevmiye fisinin TUM satirlari icin salt-okunur SELECT.
+
+    read_ledger'in _sorgu_kur'undan FARKI: hesap on ek filtresi YOK ve 770
+    dislamasi YOK — tam fis aynasi (JE aynasi) istenir. Tarih literalleri
+    ('yyyymmdd'), yari-acik aralik ve fis_iptal filtresi AYNIDIR.
+    """
+    ilk = _tarih_al(ilk, "from_date")
+    son = _tarih_al(son, "to_date")
+    if son < ilk:
+        raise ValueError(f"tarih araligi ters: {ilk} .. {son}")
+    no = _fis_no_al(fis_no)
+    return (
+        "SELECT\n"
+        "    fis_yevmiye_no, fis_satir_no, fis_tarih,\n"
+        "    fis_hesap_kod, fis_meblag0, fis_aciklama1\n"
+        "FROM MUHASEBE_FISLERI\n"
+        "WHERE fis_iptal = 0\n"
+        f"  AND fis_tarih >= '{_tarih_literal(ilk)}'\n"
+        f"  AND fis_tarih < '{_tarih_literal(son + timedelta(days=1))}'\n"
+        f"  AND fis_yevmiye_no = '{no}'\n"
+        "ORDER BY fis_satir_no"
+    )
 
 def _donem_dilimleri(ilk, son):
     """Yil -> firma eslemesi nedeniyle donem yil sinirlarindan bolunur (yarı-acik)."""
@@ -295,6 +331,28 @@ def _satir_yorumla(ham):
     }
 
 
+def _fis_satiri(ham):
+    """read_voucher satiri: tam fis aynasi alanlari (kirma YOK).
+
+    hesap_ad: MUHASEBE_FISLERI'nde dogrulanmis hesap adi KOLONU YOKTUR
+    (mikro-database: fis_hesap_kod metin kodudur); yanit satirinda ad gelirse
+    korunur, gelmezse bos doner — cagri katmani (maliyet_dagitma_api) ERPNext
+    Account'tan doldurur.
+    """
+    s = _satir_yorumla(ham)
+    return {
+        "fis_yevmiye_no": s["fis_yevmiye_no"],
+        "fis_satir_no": s["fis_satir_no"],
+        "fis_tarih": s["fis_tarih"],
+        "fis_hesap_kod": s["fis_hesap_kod"],
+        "hesap_ad": str(_deger(ham, "hesap_ad") or ""),
+        "aciklama": s["fis_aciklama1"],
+        "borc": s["borc"],
+        "alacak": s["alacak"],
+        "net": s["net"],
+    }
+
+
 def _dislanir(hesap_kod):
     """Kapsam disi on ekler (770) her kosulda dislanir."""
     return any(hesap_kod.startswith(h) for h in HARIC_ONEKLER)
@@ -376,4 +434,65 @@ def read_ledger(from_date, to_date, accounts=("720", "730")):
         "toplamlar": toplamlar,
         "hesap_toplamlari": hesap_toplamlari,
         "genel_toplam": genel,
+    }
+
+
+def read_voucher(from_date, to_date, fis_no):
+    """Belirtilen yevmiye fisinin TUM satirlari — YALNIZ JE aynası içindir.
+
+    BU MOD HAVUZ / DAĞITIM HESAPLARINDA KULLANILMAZ: havuz (720/730) ve
+    dagitim read_ledger ile yapilir ve 770 orada dislanir; burada ise 770
+    DAHIL hicbir satir kirpilmaz (JE'nin Mikro fisinin birebir aynasi olmasi
+    icin — kullanici karari 24.11.2026). Firma kodu istemez/almaz — donem
+    yilindan FIRMA_HARITASI ile cozulur; tarih araligi, guard ve imza
+    korumasi read_ledger ile AYNIDIR (yalniz _vesika_sorgu_kur imzali cagri).
+
+    Donus:
+      {
+        "from_date", "to_date",               # ISO tarih
+        "fis_no": "7102",
+        "firma_kodlari": [...], "calisma_yillari": [...],
+        "satirlar": [ {fis_yevmiye_no, fis_satir_no, fis_tarih, fis_hesap_kod,
+                       hesap_ad, aciklama, borc, alacak, net}, ... ],
+        "borc_toplam":   Decimal,              # Σ borç (kuruş)
+        "alacak_toplam": Decimal,              # Σ alacak (kuruş)
+        "denk":          borc_toplam == alacak_toplam,
+      }
+    Bulunamayan fiş boş satır listesi döner (hata DEĞİL); tarih/fis_no
+    bozuksa ValueError, API/ag hatasi MikroOkumaHatasi olarak yukselir.
+    """
+    ilk = _tarih_al(from_date, "from_date")
+    son = _tarih_al(to_date, "to_date")
+    if son < ilk:
+        raise ValueError(f"tarih araligi ters: {ilk} .. {son}")
+    no = _fis_no_al(fis_no)
+
+    satirlar, firma_kodlari, yillar = [], [], []
+    for yil, d_ilk, d_son in _donem_dilimleri(ilk, son):
+        firma = _firma_kodu(yil)
+        sorgu = _vesika_sorgu_kur(d_ilk, d_son - timedelta(days=1), no)
+        for ham in _sql_oku(sorgu, firma, yil, _imza=_IC_IMZA):
+            satir = _fis_satiri(ham)
+            if str(satir["fis_yevmiye_no"]) != no:
+                continue        # yanlis fiş satiri karismasin (savunma)
+            satirlar.append(satir)
+        if firma not in firma_kodlari:
+            firma_kodlari.append(firma)
+        if yil not in yillar:
+            yillar.append(yil)
+
+    satirlar.sort(key=lambda s: (s["fis_tarih"], s["fis_yevmiye_no"] or 0,
+                                 s["fis_satir_no"] or 0))
+    borc = sum((s["borc"] for s in satirlar), Decimal("0.00"))
+    alacak = sum((s["alacak"] for s in satirlar), Decimal("0.00"))
+    return {
+        "from_date": str(ilk),
+        "to_date": str(son),
+        "fis_no": no,
+        "firma_kodlari": firma_kodlari,
+        "calisma_yillari": yillar,
+        "satirlar": satirlar,
+        "borc_toplam": borc,
+        "alacak_toplam": alacak,
+        "denk": borc == alacak,
     }

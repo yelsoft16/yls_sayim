@@ -320,7 +320,10 @@ class TestGetProductionEntries(unittest.TestCase):
         self.assertEqual(sonuc["repack_fis_sayisi"], 6)     # dislandi kaniti
         self.assertEqual(sonuc["repack_satir_sayisi"], 6)
         self.assertEqual(sonuc["haric_fis_sayisi"], 87)
-        self.assertEqual(sonuc["haric_satir_sayisi"], 697)
+        # NOT: eski 'haric_satir_sayisi' (is_finished_item=1 OLMAYAN satır
+        # sayısı) adı GÖREV B'de kullanıcı çıkarması sayısına geçti; bu metrik
+        # artik 'kapsam_disi_satir_sayisi' adıyla donuyor.
+        self.assertEqual(sonuc["kapsam_disi_satir_sayisi"], 697)
         self.assertNotIn("Repack", json.dumps(sonuc["satirlar"]))
 
     def test_ters_tarih_valueerror(self):
@@ -733,6 +736,125 @@ class TestUretimMaliyetlendi(unittest.TestCase):
         self.assertEqual(s["maliyetlenmis_fis_sayisi"], 1)
 
 
+class TestUretimHaricTutma(unittest.TestCase):
+    """GÖREV B: üretim satırı bazında hariç tutma (fiş değil, satır).
+
+    haric = stock_entry_item listesi (virgüllü metin de kabul). Hariç satır
+    toplam kg / sayılara GİRMEZ; yanıtta haric_satirlar (haric=True bayraklı,
+    tam satır bilgisi) + haric_kg + haric_satir_sayisi döner. Bilinmeyen
+    stock_entry_item SESSİZCE YUTULMAZ — yanıtta uyarı vardır.
+    """
+
+    def setUp(self):
+        self._eski = {ad: getattr(api, ad) for ad in (
+            "_uretim_fisleri", "_uretim_satirlari", "_kg_katsayilari",
+            "_haric_satir_sayisi", "_repack_sayilari", "_haric_fis_sayisi")}
+        NS = types.SimpleNamespace
+        api._uretim_fisleri = lambda ilk, son: [
+            NS(name="MAT-STE-2026-00801", posting_date="2026-10-08"),
+            NS(name="MAT-STE-2026-00904", posting_date="2026-10-20"),
+        ]
+        api._uretim_satirlari = lambda adlar: [
+            {"stock_entry": "MAT-STE-2026-00801", "stock_entry_item": "aaa111",
+             "item_code": "MMK 0028", "item_name": "KUTU", "uom": "Adet",
+             "stock_qty": 1205.0},
+            {"stock_entry": "MAT-STE-2026-00801", "stock_entry_item": "bbb222",
+             "item_code": "YMŞ K2", "item_name": "MAMUL", "uom": "Kg",
+             "stock_qty": 7000.0},
+            {"stock_entry": "MAT-STE-2026-00904", "stock_entry_item": "ccc333",
+             "item_code": "YMM 0021", "item_name": "BIDON", "uom": "Bidon",
+             "stock_qty": 59.0},
+        ]
+        api._kg_katsayilari = lambda kodlar: {"MMK 0028": 2.0, "YMŞ K2": 1.0}
+        api._haric_satir_sayisi = lambda adlar: 0
+        api._repack_sayilari = lambda ilk, son: (0, 0)
+        api._haric_fis_sayisi = lambda ilk, son: 0
+
+    def tearDown(self):
+        for ad, fonk in self._eski.items():
+            setattr(api, ad, fonk)
+
+    def test_haric_satir_toplam_kg_ve_sayilara_girmez(self):
+        s = api.get_production_entries("2026-10-01", "2026-10-31",
+                                       haric=["bbb222"])
+        self.assertEqual([x["stock_entry_item"] for x in s["satirlar"]],
+                         ["aaa111", "ccc333"])
+        self.assertEqual(s["toplam_kg"], 2410.0)        # 7000 kg dağıtım dışı
+        self.assertEqual(s["satir_sayisi"], 2)
+        self.assertEqual(s["haric_satir_sayisi"], 1)
+        self.assertEqual(s["haric_kg"], 7000.0)
+        haric = s["haric_satirlar"]
+        self.assertEqual(len(haric), 1)
+        self.assertIs(haric[0]["haric"], True)           # haric=True bayrağı
+        self.assertEqual(haric[0]["stock_entry_item"], "bbb222")
+        self.assertEqual(haric[0]["item_code"], "YMŞ K2")   # tam satır bilgisi
+        self.assertEqual(haric[0]["kg"], 7000.0)
+        self.assertEqual(haric[0]["stock_qty"], 7000.0)
+        self.assertNotIn("bbb222", [x["stock_entry_item"] for x in s["satirlar"]])
+
+    def test_virgullu_metin_kabul(self):
+        s = api.get_production_entries("2026-10-01", "2026-10-31",
+                                       haric="aaa111, bbb222")
+        self.assertEqual([x["stock_entry_item"] for x in s["satirlar"]],
+                         ["ccc333"])
+        self.assertEqual(s["haric_satir_sayisi"], 2)
+        self.assertEqual(s["haric_kg"], 9410.0)
+
+    def test_haric_katsayi_eksik_satiri_blokajdan_cikarir(self):
+        # Hariç tutulan satır katsayı/hata listelerine de GİRMEZ → dağıtım durmaz.
+        s = api.get_production_entries("2026-10-01", "2026-10-31",
+                                       haric=["ccc333"])
+        self.assertEqual([x["stock_entry_item"] for x in s["hatalar"]], [])
+        self.assertEqual([x["stock_entry_item"] for x in s["katsayi_eksik"]], [])
+        self.assertEqual([x["stock_entry_item"] for x in s["haric_satirlar"]],
+                         ["ccc333"])                 # kırık satır hariç listesinde
+        self.assertEqual(s["haric_satir_sayisi"], 1)
+
+    def test_bilinmeyen_satir_sessiz_yutulmaz_uyari(self):
+        s = api.get_production_entries("2026-10-01", "2026-10-31",
+                                       haric=["yok_boyle_satir", "aaa111"])
+        self.assertEqual(s["haric_tanimsiz"], ["yok_boyle_satir"])
+        self.assertTrue(s["haric_uyarilar"])
+        self.assertIn("yok_boyle_satir", s["haric_uyarilar"][0])
+        self.assertEqual(s["haric_satir_sayisi"], 1)     # yalnız aaa111
+        self.assertEqual(len(s["satirlar"]), 2)          # tanimsiz bloklamaz
+
+    def test_onizleme_haric_ile_pay_yeniden_hesap_sumpay_havuz(self):
+        # katsayilar tam: aaa111 2410 kg, bbb222 7000 kg — aaa111 hariç.
+        api._kg_katsayilari = lambda kodlar: {"MMK 0028": 2.0, "YMŞ K2": 1.0,
+                                              "YMM 0021": 220.0}
+        uretim = api.get_production_entries("2026-10-01", "2026-10-31",
+                                            haric=["aaa111"])
+        sonuc = api._onizleme_hesapla(
+            "Furisan Gıda Sanayi", "2026-10-01", "2026-10-31",
+            kaynak={"toplamlar": {"720": {"net": "2556842.54"},
+                                  "730": {"net": "2077917.85"}}},
+            uretim=uretim)
+        self.assertEqual([k["stock_entry_item"] for k in sonuc["kalemler"]],
+                         ["bbb222", "ccc333"])
+        ozet = sonuc["ozet"]
+        self.assertEqual(ozet["kg_total"], 19980.0)     # 7000 + 12980
+        self.assertEqual(ozet["haric_kg"], 2410.0)
+        self.assertEqual(ozet["haric_satir_sayisi"], 1)
+        # Σ pay = havuz kuralı korunur (largest remainder kalan satırlarla)
+        self.assertEqual(ozet["pay_720_toplam"], ozet["pool_720"])
+        self.assertEqual(ozet["pay_730_toplam"], ozet["pool_730"])
+        self.assertEqual(ozet["pool_720"], "2556842.54")
+        self.assertEqual(ozet["pool_730"], "2077917.85")
+
+    def test_onizleme_haric_uyarilarini_tasir(self):
+        api._kg_katsayilari = lambda kodlar: {"MMK 0028": 2.0, "YMŞ K2": 1.0,
+                                              "YMM 0021": 220.0}
+        uretim = api.get_production_entries("2026-10-01", "2026-10-31",
+                                            haric=["yok_boyle_satir"])
+        sonuc = api._onizleme_hesapla(
+            "Furisan Gıda Sanayi", "2026-10-01", "2026-10-31",
+            kaynak={"toplamlar": {"720": {"net": "1.00"},
+                                  "730": {"net": "1.00"}}},
+            uretim=uretim)
+        self.assertIn("yok_boyle_satir", sonuc["haric_uyarilar"][0])
+
+
 class TestPreviewKapsam(unittest.TestCase):
     """Task 6.2: kismi cakisma BLOKLAR; maliyetlenmis fis UYARIR, bloklamaz."""
 
@@ -801,6 +923,12 @@ class TestPreviewKapsam(unittest.TestCase):
     def test_dahil_et_onizlemeye_gecirilir(self):
         api.preview(from_date="2026-10-01", to_date="2026-10-31", dahil_et=1)
         self.assertEqual(self.onizleme_kw.get("dahil_et"), 1)
+
+    def test_haric_onizlemeye_ve_uretime_gecirilir(self):
+        # GÖREV B: haric listesi hem get_production_entries hem preview'a gider.
+        api.preview(from_date="2026-10-01", to_date="2026-10-31",
+                    haric="a1,b2")
+        self.assertEqual(self.onizleme_kw.get("haric"), "a1,b2")
 
     def test_uyari_yoksa_bos_liste_ve_kapi_doner(self):
         s = api.preview(from_date="2026-10-01", to_date="2026-10-31")

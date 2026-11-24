@@ -37,6 +37,8 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	var $giderSatirlar = page.body.find("#md-gider-satirlar");
 	var $uretimOzet = page.body.find("#md-uretim-ozet");
 	var $uretimSatirlar = page.body.find("#md-uretim-satirlar");
+	var $haricGosterge = page.body.find("#md-haric-gosterge");
+	var $haricSatirlar = page.body.find("#md-haric-satirlar");
 	var $uretimToplamKg = page.body.find("#md-uretim-toplam-kg");
 	var $uretimToplamMiktar = page.body.find("#md-uretim-toplam-miktar");
 	var $onizlemeToplamKg = page.body.find("#md-onizleme-toplam-kg");
@@ -265,13 +267,28 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	// ---- 2) Uretim fisleri -> get_production_entries (kg havuzu) ----
 	// MINÖR-4: "Maliyetlenmiş fişleri de göster" işaretliyse dahil_et=1 gider
 	// (get_production_entries + preview aynı bayrağı paylaşır).
+	// GÖREV B: satır bazında hariç tutma — stock_entry_item -> neden.
+	// Hariç liste HARIC parametresi olarak hem get_production_entries hem
+	// preview çağrısına gider (virgüllü string).
+	var haricNeden = {};
+
+	function haricListesi() {
+		return Object.keys(haricNeden).join(",");
+	}
+
 	function uretimArgs() {
 		var args = { from_date: $from.val(), to_date: $to.val() };
 		if ($dahilEt.is(":checked")) args.dahil_et = 1;
+		var h = haricListesi();
+		if (h) args.haric = h;
 		return args;
 	}
 
 	$btnUretim.on("click", function () {
+		uretimYukle();
+	});
+
+	function uretimYukle() {
 		$btnUretim.prop("disabled", true);
 		frappe.call({
 			method: API + "get_production_entries",
@@ -292,6 +309,29 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 				});
 			}
 		});
+	}
+
+	// Çıkar: neden sorulur (boş geçilebilir), satır ana listeden hariç listesine düşer.
+	function satirCikar(item) {
+		frappe.prompt(
+			[{ fieldname: "neden", label: "Hariç tutma nedeni", fieldtype: "Data" }],
+			function (v) {
+				haricNeden[item] = v && v.neden ? String(v.neden) : "";
+				uretimYukle();
+			},
+			"Satırı hariç tut",
+			"Hariç tut"
+		);
+	}
+
+	// data-item attr'i encodeURIComponent ile yazilir/okunur (ad guvenligi —
+	// baglanti() ile ayni desen); gorunen metinler esc() ile yazilir.
+	$uretimSatirlar.on("click", ".md-cikar", function () {
+		satirCikar(decodeURIComponent($(this).attr("data-item") || ""));
+	});
+	$haricSatirlar.on("click", ".md-geri", function () {
+		delete haricNeden[decodeURIComponent($(this).attr("data-item") || "")];
+		uretimYukle();
 	});
 
 	function uretimBaz(m) {
@@ -318,10 +358,15 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 				'<td class="md-sag">' + sayi(s.stock_qty) + '</td>' +
 				'<td class="md-sag">' + (s.kg_katsayi === null || s.kg_katsayi === undefined ? "—" : sayi(s.kg_katsayi)) + '</td>' +
 				'<td class="md-sag">' + (s.kg === null || s.kg === undefined ? "—" : sayi(s.kg)) + '</td>' +
+				'<td><button type="button" class="md-btn md-btn-mini md-cikar" data-item="' +
+				encodeURIComponent(s.stock_entry_item) + '">Çıkar</button></td>' +
 				"</tr>";
 		});
-		if (!(m.satirlar || []).length) html = '<tr><td colspan="8">Kayıt yok</td></tr>';
+		if (!(m.satirlar || []).length) html = '<tr><td colspan="9">Kayıt yok</td></tr>';
 		$uretimSatirlar.html(html);
+
+		// GÖREV B: hariç tutulanlar listesi + nötr gösterge
+		haricTablosu(m);
 
 		// alt bant (tfoot): kg çevrimi toplamı — miktar sütunu farklı birimler
 		// karıştığı için toplanmaz, "—" kalır; kg toplamı sunucudan gelen değerdir.
@@ -352,18 +397,56 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 			$katsayiUyari.hide().empty();
 		}
 
-		// alarm yorgunlugu yok: kapsam uyarisi YALNIZ repack ya da katsayi eksik varken acilir;
-		// haric_fis_sayisi her zaman >0 oldugu icin ustteki ozette notr bilgi olarak durur.
-		if ((m.repack_fis_sayisi || 0) > 0 || eksik.length > 0) {
+		// alarm yorgunlugu yok: kapsam uyarisi YALNIZ repack, katsayi eksik ya da
+		// hariç listesinde TANIMSIZ satır varken acilir; haric_fis_sayisi her
+		// zaman >0 oldugu icin ustteki ozette notr bilgi olarak durur.
+		var haricUyarilar = m.haric_uyarilar || [];
+		if ((m.repack_fis_sayisi || 0) > 0 || eksik.length > 0 || haricUyarilar.length > 0) {
 			var parcalar = [];
 			if ((m.repack_fis_sayisi || 0) > 0) {
 				parcalar.push("Repack dağıtıma girmez: " + (m.repack_fis_sayisi || 0) + " fiş / " +
 					(m.repack_satir_sayisi || 0) + " satır");
 			}
 			if (eksik.length > 0) parcalar.push("kg katsayısı eksik " + eksik.length + " satır");
+			$.each(haricUyarilar, function (_, u) {
+				parcalar.push(String(u));
+			});
 			$kapsamUyari.text("Dikkat: " + parcalar.join(" | ")).show();
 		} else {
 			$kapsamUyari.hide().empty();
+		}
+	}
+
+	// GÖREV B: Hariç tutulanlar listesi (satır bazında) + nötr gösterge.
+	// Sunucu zaten hariç satırları ana listeden cikarir; TOPLAM bandı ve üst
+	// özet sunucu sayılarıyla güncellenir. Neden metni istemci durumundadır.
+	function haricTablosu(m) {
+		var satirlar = m.haric_satirlar || [];
+		var html = "";
+		$.each(satirlar, function (_, s) {
+			html +=
+				"<tr>" +
+				"<td>" + esc(s.stock_entry) + "</td>" +
+				"<td>" + esc(s.posting_date) + "</td>" +
+				"<td>" + esc(s.item_code) + "</td>" +
+				"<td>" + esc(s.item_name) + "</td>" +
+				"<td>" + esc(s.uom) + "</td>" +
+				'<td class="md-sag">' + sayi(s.stock_qty) + "</td>" +
+				'<td class="md-sag">' + (s.kg === null || s.kg === undefined ? "—" : sayi(s.kg)) + "</td>" +
+				"<td>" + esc(haricNeden[s.stock_entry_item] || "") + "</td>" +
+				'<td><button type="button" class="md-btn md-btn-mini md-geri" data-item="' +
+				encodeURIComponent(s.stock_entry_item) + '">Geri al</button></td>' +
+				"</tr>";
+		});
+		if (!satirlar.length) html = '<tr><td colspan="9">Hariç tutulan satır yok</td></tr>';
+		$haricSatirlar.html(html);
+
+		var n = m.haric_satir_sayisi || 0;
+		if (n > 0) {
+			$haricGosterge.html('<div class="md-gosterge md-gosterge-notr">' +
+				n + " satır hariç tutuldu — " + sayi(m.haric_kg, 3) + " kg dağıtım dışı</div>").show();
+		} else {
+			$haricGosterge.hide().empty();
 		}
 	}
 
