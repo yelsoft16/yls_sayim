@@ -43,6 +43,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	var $onizlemeToplam720 = page.body.find("#md-onizleme-toplam-720");
 	var $onizlemeToplam730 = page.body.find("#md-onizleme-toplam-730");
 	var $onizlemeToplamPay = page.body.find("#md-onizleme-toplam-pay");
+	var $kapiDurum = page.body.find("#md-kapi-durum");
 	var $katsayiUyari = page.body.find("#md-katsayi-uyari");
 	var $kapsamUyari = page.body.find("#md-kapsam-uyari");
 	var $btnOnizleme = page.body.find("#md-btn-onizleme");
@@ -108,6 +109,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 				}
 				kaynakBaz(r.message);
 				kapsamSorgula();   // Task 6.2: cakisma/mukerrer/maliyetlenmis gostergeleri
+				kapiSorgula();     // Faz 3: 720 kaynak fisi kapisi durumu
 			},
 			error: function (err) {
 				$btnKaynak.prop("disabled", false);
@@ -151,6 +153,36 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 			},
 			error: function (err) {
 				$kapsamDurum.html('<div class="md-gosterge md-gosterge-kirmizi">Kapsam kontrolü hatası: ' +
+					esc(hataMesaji(err)) + "</div>");
+			}
+		});
+	}
+
+	// Faz 3: 720 kaynak fisi kapisi — durum onceden gorunsun ki "Önizleme"
+	// dugmesine basinca hata surpriz olmasin.
+	function kapiSorgula() {
+		frappe.call({
+			method: API + "kapi_durumu",
+			args: { from_date: $from.val(), to_date: $to.val() },
+			callback: function (r) {
+				var d = r.message || {};
+				var sinif = d.durum === "TRANSFERRED" ? "md-gosterge-notr" : "md-gosterge-sari";
+				var metin;
+				if (d.durum === "TRANSFERRED") {
+					metin = "720 kaynak fişi: AKTARILDI" + (d.aday_je ? " (" + esc(d.aday_je) + ", GL " + esc(d.gl_rows) + " satır)" : "") +
+						" — dağıtım açılabilir.";
+				} else if (d.durum === "DRAFT_ONLY") {
+					metin = "720 kaynak fişi: TASLAK (" + esc(d.aday_je || "—") + ", docstatus 0)" +
+						" — dağıtımdan önce submit edilmeli; bu yüzden Önizleme hata verir.";
+				} else {
+					metin = "720 kaynak fişi: YOK (Mikro fiş " + esc((d.mikro_fisler || []).join(", ") || "—") +
+						", net " + para(d.mikro_720_net) + " TL)" +
+						" — önce 720'nin ERPNext'e aktarılması gerekir; bu yüzden Önizleme hata verir.";
+				}
+				$kapiDurum.html('<div class="md-gosterge ' + sinif + '">' + metin + "</div>");
+			},
+			error: function (err) {
+				$kapiDurum.html('<div class="md-gosterge md-gosterge-kirmizi">720 kapı durumu okunamadı: ' +
 					esc(hataMesaji(err)) + "</div>");
 			}
 		});

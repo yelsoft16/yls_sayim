@@ -368,6 +368,7 @@ IZIN_ESLEME = {
                    ("Landed Cost Voucher", "submit")],  # submit: onay_direct=1 yolu
     "repost_takip": [("Maliyet Dagitim", "write")],      # Task 5.4
     "kapsam_durumu": [("Maliyet Dagitim", "read")],
+    "kapi_durumu": [("Maliyet Dagitim", "read")],          # Faz 3: kapi durumu
 }
 
 PTYPELER = ("read", "write", "create", "delete", "submit", "cancel", "amend",

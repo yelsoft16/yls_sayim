@@ -496,7 +496,17 @@ def _kapi_zorunlu(company, from_date, to_date):
     """
     gate = je_kapisi.gate_state(company, from_date, to_date)
     if gate["durum"] != "TRANSFERRED":
-        frappe.throw("720 kaynak fişi ERPNext'e aktarılmadan dağıtım yapılamaz")
+        # Kapi durumu mesaja gomulur: kullanici "Önizleme"ye bastiginda neyin
+        # eksik oldugunu (JE hic yok / taslak / submit edilmis) dogrudan gorur.
+        if gate["durum"] == "MISSING":
+            ek = (" (durum: MISSING — dönemde 720 satırı içeren Journal Entry yok; "
+                  "Mikro fiş %s neti %s)" % (
+                      ", ".join(gate.get("mikro_fisler") or []) or "-",
+                      _para(gate.get("mikro_720_net") or 0)))
+        else:
+            ek = (" (durum: DRAFT_ONLY — %s taslak, docstatus 0; önce submit "
+                  "edilmeli)" % (gate.get("aday_je") or "-"))
+        frappe.throw("720 kaynak fişi ERPNext'e aktarılmadan dağıtım yapılamaz" + ek)
     return gate
 
 
@@ -1317,4 +1327,33 @@ def kapsam_durumu(from_date, to_date):
         "maliyetlenmis_fisler": [{"stock_entry": se, **bilgi}
                                  for se, bilgi in sorted(fisler.items())],
         "mukerrer_je": _mukerrer_jeler(ilk, son),
+    }
+
+
+@frappe.whitelist()
+def kapi_durumu(from_date, to_date):
+    """720 kaynak fisi kapisinin durumu — SALT OKUNUR (Faz 3).
+
+    Sayfa, kaynaklari getirdikten sonra kapinin durumunu onceden gosterir ki
+    "Önizleme" dugmesine basmadan once neyin eksik oldugu gorunsun:
+
+    - ``MISSING``     : donemde 720 satiri iceren JE yok  -> once 720 aktarilmali
+    - ``DRAFT_ONLY``  : JE var ama docstatus=0 (submit edilmemis) -> once submit
+    - ``TRANSFERRED`` : onayli JE + GL satiri var -> dagitim acilabilir
+
+    Yetki: Maliyet Dagitim / read (throw). Yazma/commit YOKTUR.
+    """
+    frappe.has_permission("Maliyet Dagitim", "read", throw=True)
+    ilk, son = _tarih_al(from_date, "from_date"), _tarih_al(to_date, "to_date")
+    if son < ilk:
+        raise ValueError(f"tarih araligi ters: {ilk} .. {son}")
+    gate = je_kapisi.gate_state(VARSAYILAN_COMPANY, ilk, son)
+    return {
+        "durum": gate["durum"],
+        "aday_je": gate.get("aday_je"),
+        "je_docstatus": gate.get("je_docstatus"),
+        "gl_rows": gate.get("gl_rows"),
+        "mikro_fis_no": gate.get("mikro_fis_no"),
+        "mikro_fisler": gate.get("mikro_fisler"),
+        "mikro_720_net": _para(gate.get("mikro_720_net") or 0),
     }

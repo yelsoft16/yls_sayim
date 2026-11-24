@@ -691,13 +691,15 @@ class TestKapiVePreview(Temel):
     def test_kapi_zorunlu_mesaji(self):
         with self.assertRaises(Exception) as yakin:
             api._kapi_zorunlu("Furisan Gıda Sanayi", "2026-10-01", "2026-10-31")
-        self.assertEqual(str(yakin.exception), KAPI_MESAJ)
+        # Mesaj artik kapi durumunu da tasir (MISSING / DRAFT_ONLY eki).
+        self.assertIn(KAPI_MESAJ, str(yakin.exception))
+        self.assertIn("durum:", str(yakin.exception))
 
     def test_preview_kapida_durur(self):
         self._uretim_hazirla(kapi_acik=False)   # kapı KAPALI kalmalı
         with self.assertRaises(Exception) as yakin:
             api.preview(from_date="2026-10-01", to_date="2026-10-31")
-        self.assertEqual(str(yakin.exception), KAPI_MESAJ)
+        self.assertIn(KAPI_MESAJ, str(yakin.exception))
 
     def test_preview_name_ile_kapida_durur(self):
         self._uretim_hazirla(kapi_acik=False)
@@ -705,7 +707,7 @@ class TestKapiVePreview(Temel):
                      satirlar=[("720.01.0001", 2556842.54, 0.0)])
         with self.assertRaises(Exception) as yakin:
             api.preview(name="MDA-2026-0001")
-        self.assertEqual(str(yakin.exception), KAPI_MESAJ)
+        self.assertIn(KAPI_MESAJ, str(yakin.exception))
 
     def _kapac(self):
         """Kapıyı TRANSFERRED yapan sahte veri."""
