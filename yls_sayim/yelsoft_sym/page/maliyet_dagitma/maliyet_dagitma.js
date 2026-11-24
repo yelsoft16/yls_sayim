@@ -37,6 +37,12 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	var $giderSatirlar = page.body.find("#md-gider-satirlar");
 	var $uretimOzet = page.body.find("#md-uretim-ozet");
 	var $uretimSatirlar = page.body.find("#md-uretim-satirlar");
+	var $uretimToplamKg = page.body.find("#md-uretim-toplam-kg");
+	var $uretimToplamMiktar = page.body.find("#md-uretim-toplam-miktar");
+	var $onizlemeToplamKg = page.body.find("#md-onizleme-toplam-kg");
+	var $onizlemeToplam720 = page.body.find("#md-onizleme-toplam-720");
+	var $onizlemeToplam730 = page.body.find("#md-onizleme-toplam-730");
+	var $onizlemeToplamPay = page.body.find("#md-onizleme-toplam-pay");
 	var $katsayiUyari = page.body.find("#md-katsayi-uyari");
 	var $kapsamUyari = page.body.find("#md-kapsam-uyari");
 	var $btnOnizleme = page.body.find("#md-btn-onizleme");
@@ -285,6 +291,16 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 		if (!(m.satirlar || []).length) html = '<tr><td colspan="8">Kayıt yok</td></tr>';
 		$uretimSatirlar.html(html);
 
+		// alt bant (tfoot): kg çevrimi toplamı — miktar sütunu farklı birimler
+		// karıştığı için toplanmaz, "—" kalır; kg toplamı sunucudan gelen değerdir.
+		var kgToplam = 0;
+		$.each(m.satirlar || [], function (_, s) {
+			var v = parseFloat(s.kg);
+			if (!isNaN(v)) kgToplam += v;
+		});
+		$uretimToplamKg.text(sayi(kgToplam > 0 ? kgToplam : (m.toplam_kg || 0), 3) + " kg");
+		$uretimToplamMiktar.text("—");
+
 		// tablo alti uyari: katsayi eksik / hatali satirlar (kac satir, hangi fis) — kural: dagitim durur
 		var eksik = m.katsayi_eksik || [];
 		var hatalar = m.hatalar || [];
@@ -374,6 +390,7 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 	function onizlemeTablo(satirlar) {
 		// alan adlari sunucu semasinin kendisi: _onizleme_hesapla() kalem anahtarlari
 		var html = "";
+		var tKg = 0, t720 = 0, t730 = 0, tPay = 0;
 		$.each(satirlar, function (_, s) {
 			html +=
 				"<tr>" +
@@ -386,9 +403,18 @@ frappe.pages["maliyet-dagitma"].on_page_load = function (wrapper) {
 				'<td class="md-sag">' + para(s.pay_730) + '</td>' +
 				'<td class="md-sag">' + para(s.pay_total) + '</td>' +
 				"</tr>";
+			tKg += parseFloat(s.kg) || 0;
+			t720 += parseFloat(s.pay_720) || 0;
+			t730 += parseFloat(s.pay_730) || 0;
+			tPay += parseFloat(s.pay_total) || 0;
 		});
 		if (!satirlar.length) html = '<tr><td colspan="8">Kayıt yok</td></tr>';
 		$onizlemeSatirlar.html(html);
+		// alt bant: kg + pay toplamları (Σ pay = havuz olmalı)
+		$onizlemeToplamKg.text(satirlar.length ? sayi(tKg, 3) + " kg" : "—");
+		$onizlemeToplam720.text(satirlar.length ? para(t720) : "—");
+		$onizlemeToplam730.text(satirlar.length ? para(t730) : "—");
+		$onizlemeToplamPay.text(satirlar.length ? para(tPay) : "—");
 	}
 
 	// ---- 4) 720 kaynak fisi kapisi: "720 yi aktar" (bu turda pasif) ----

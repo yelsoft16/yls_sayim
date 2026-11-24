@@ -19,6 +19,7 @@
 .md-tablo th, .md-tablo td { border-bottom: 1px solid #e5e7eb; padding: 7px 8px; text-align: left; }
 .md-tablo th { color: #6b7280; font-size: 12px; }
 .md-sag { text-align: right; }
+.md-tfoot td { font-weight: 700; border-top: 2px solid #d1d5db; background: #f9fafb; color: #111827; }
 .md-kirmizi td { background: #fee2e2; color: #991b1b; }
 .md-uyari { display: none; margin-top: 12px; padding: 10px 12px; border-radius: 5px; font-size: 13px; }
 .md-uyari-kirmizi { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
@@ -102,6 +103,14 @@
 				</tr>
 			</thead>
 			<tbody id="md-uretim-satirlar"></tbody>
+			<tfoot>
+				<tr class="md-tfoot">
+					<td colspan="5">TOPLAM</td>
+					<td class="md-sag" id="md-uretim-toplam-miktar">—</td>
+					<td></td>
+					<td class="md-sag" id="md-uretim-toplam-kg">—</td>
+				</tr>
+			</tfoot>
 		</table>
 		<div class="md-uyari md-uyari-kirmizi" id="md-katsayi-uyari"></div>
 		<div class="md-uyari md-uyari-sari" id="md-kapsam-uyari"></div>
@@ -124,6 +133,15 @@
 				</tr>
 			</thead>
 			<tbody id="md-onizleme-satirlar"></tbody>
+			<tfoot>
+				<tr class="md-tfoot">
+					<td colspan="4">TOPLAM</td>
+					<td class="md-sag" id="md-onizleme-toplam-kg">—</td>
+					<td class="md-sag" id="md-onizleme-toplam-720">—</td>
+					<td class="md-sag" id="md-onizleme-toplam-730">—</td>
+					<td class="md-sag" id="md-onizleme-toplam-pay">—</td>
+				</tr>
+			</tfoot>
 		</table>
 		<div class="md-uyari md-uyari-sari" id="md-onizleme-uyari"></div>
 		<div class="md-onay">
