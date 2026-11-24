@@ -150,7 +150,7 @@ def sahte_frappe_kur():
     sahte.belgeler = {}
     sahte.olusturulan = []
     sahte.izinler = {}
-    sahte.kayit = {"has_permission": [], "get_doc": []}
+    sahte.kayit = {"has_permission": [], "get_doc": [], "sql": []}
 
     def has_permission(doctype, ptype, throw=False):
         sahte.kayit["has_permission"].append((doctype, ptype))
@@ -187,7 +187,9 @@ def sahte_frappe_kur():
     sahte.get_cached_value = get_cached_value
     sahte.db = types.SimpleNamespace(exists=lambda *a, **k: False,
                                      count=lambda *a, **k: 0,
-                                     set_value=lambda *a, **k: None)
+                                     set_value=lambda *a, **k: None,
+                                     sql=lambda sorgu, deger=None: (
+                                         sahte.kayit["sql"].append((sorgu, deger)) or []))
     return sahte
 
 
@@ -725,6 +727,32 @@ class TestApiUclari(Kurulum):
         self.assertFalse(rapor["dryrun"])
         self.assertEqual(self.md._kaydedilen, 1)
         self.assertEqual(self.md._onaylanan, 0)
+
+    # -- Ö2: dönem kilidi üç yazma ucunda (mock; eşzamanlı test Faz 8) --------
+    KILIT_SORGUSU = ("SELECT name FROM `tabMaliyet Dagitim` "
+                     "WHERE period_key=%s FOR UPDATE NOWAIT")
+
+    def test_donem_kilidi_snapshot_ve_lcv_ucsunda_alinir(self):
+        lcv_olustur.snapshot_yaz = lambda *a, **k: {"dryrun": False}
+        lcv_olustur.lcv_taslak = lambda *a, **k: {"dryrun": False}
+        api.create_snapshot("MDA-2026-0001")
+        api.create_lcv("MDA-2026-0001")
+        kilitler = [c for c in self.sahte.kayit["sql"] if "period_key" in c[0]]
+        beklenen = (self.KILIT_SORGUSU,
+                    ("Furisan Gıda Sanayi|2026-10-01|2026-10-31",))
+        self.assertEqual(kilitler, [beklenen, beklenen],
+                         "her iki uç da aynı dönem kilidini almalı")
+
+    def test_donem_kilidi_db_hatasi_lcv_ucusunu_durdurur(self):
+        def bozuk_sql(sorgu, deger=None):
+            raise RuntimeError(1205, "NOWAIT: lock could not be acquired")
+        self.sahte.db.sql = bozuk_sql
+        cagrilar = []
+        lcv_olustur.lcv_taslak = lambda *a, **k: cagrilar.append(a)
+        with self.assertRaises(Exception) as y:
+            api.create_lcv("MDA-2026-0001")
+        self.assertIn("Aynı dönem için başka bir işlem sürüyor", str(y.exception))
+        self.assertEqual(cagrilar, [], "kilit yoksa LCV yazılmaz")
 
 
 if __name__ == "__main__":

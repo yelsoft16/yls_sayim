@@ -90,7 +90,52 @@ HESAP_ADLARI = {
     "730.05.0002": "730.05.0002 - SGK İŞVEREN - F",
     "335.01.0001": "335.01.0001 - SGK İŞÇİ - F",
     "369.01.0003": "369.01.0003 - SEMİH İNCE - F",
+    "770.02.0001": "770.02.0001 - ÜRT.PERSONELİ BRÜT - F",
+    "770.02.0002": "770.02.0002 - ÜRT.PERSONELİ SGK - F",
+    "770.02.0003": "770.02.0003 - ÜRT.PERSONELİ İŞZL - F",
+    "770.02.0004": "770.02.0004 - ÜRT.PERSONELİ DİĞER - F",
 }
+
+# 770'li DENK fiş (K1 / Ö3 testleri): 770 satırları ölçüm 24.11.2026 fiş
+# 7102'den — 4 satır / 1.485.311,76 TL. Fiş denkliği:
+# borç 1.485.411,76 = alacak 1.485.411,76.
+FIS_770 = [
+    _mikro_satiri(39, 1, "720.01.0001", "100.00"),
+    _mikro_satiri(39, 2, "770.02.0001", "994006.41"),
+    _mikro_satiri(39, 3, "770.02.0002", "229399.90"),
+    _mikro_satiri(39, 4, "770.02.0003", "11077.79"),
+    _mikro_satiri(39, 5, "770.02.0004", "250827.66"),
+    _mikro_satiri(39, 6, "369.01.0003", "-1485411.76"),
+]
+
+# JE aynaları (hesap kodu, borç, alacak) — taslak doğrulaması (Ö3a) birebir
+# eşleşmek ZORUNDADIR.
+TASLAK_SATIRLARI = [
+    ("720.01.0001", 2556842.54, 0.0),
+    ("730.05.0002", 2000000.0, 0.0),
+    ("335.01.0001", 0.0, 2500000.0),
+    ("369.01.0003", 0.0, 2056842.54),
+]
+
+TASLAK_770 = [
+    ("720.01.0001", 100.0, 0.0),
+    ("770.02.0001", 994006.41, 0.0),
+    ("770.02.0002", 229399.9, 0.0),
+    ("770.02.0003", 11077.79, 0.0),
+    ("770.02.0004", 250827.66, 0.0),
+    ("369.01.0003", 0.0, 1485411.76),
+]
+
+ETKI_770 = {"satir_sayisi": 4, "tutar": "1485311.76"}
+
+# Ö2: dönem kilidi — çalışma anında giden TAM sorgu (kaynakta parçalı kurulur).
+KILIT_SORGUSU = ("SELECT name FROM `tabMaliyet Dagitim` "
+                 "WHERE period_key=%s FOR UPDATE NOWAIT")
+KILIT_DEGERI = ("Furisan Gıda Sanayi|2026-10-01|2026-10-31",)
+
+
+class SahteDBHatasi(Exception):
+    """Sahte DB katmanı hatası — kilit kodu args[0]'da (ör. 1205)."""
 
 
 class SahteJE:
@@ -126,7 +171,8 @@ def sahte_frappe_kur():
         name="MDA-2026-0001", company="Furisan Gıda Sanayi",
         period_from="2026-10-01", period_to="2026-10-31", mikro_yevmiye_no=None)
     sahte.var_je = {}        # db.exists eşleşmesi için ek JE kayıtları
-    sahte.kayit = {"set_value": [], "kurulan": [], "has_permission": []}
+    sahte.kayit = {"set_value": [], "kurulan": [], "has_permission": [],
+                   "sql": []}   # db.sql kilit sorguları (Ö2)
 
     def has_permission(doctype, ptype, throw=False):
         sahte.kayit["has_permission"].append((doctype, ptype))
@@ -149,6 +195,9 @@ def sahte_frappe_kur():
         doctype, ad = args
         if doctype == "Maliyet Dagitim":
             return sahte.md
+        kayitli = getattr(sahte, "_sahte_belgeler", {}).get(ad)
+        if kayitli is not None:
+            return kayitli      # je_sahte_ekle ile kayıtlı CANLI sahte belge
         for kayit in sahte.tablolar.get("Journal Entry", []):
             if kayit.name == ad:
                 return kayit
@@ -166,6 +215,7 @@ def sahte_frappe_kur():
          if _eslesir(s, filters)])
     db.set_value = lambda doctype, ad, degerler: sahte.kayit["set_value"].append(
         (doctype, ad, dict(degerler)))
+    db.sql = lambda sorgu, deger=None: (sahte.kayit["sql"].append((sorgu, deger)) or [])
 
     sahte.has_permission = has_permission
     sahte.get_all = get_all
@@ -231,14 +281,22 @@ class Temel(unittest.TestCase):
                     name=ad_, account_number=kod, company="Furisan Gıda Sanayi"))
         return kayit
 
-    def je_sahte_ekle(self, ad, docstatus=0):
-        """get_doc("Journal Entry", ad) ile dönen canlı sahte belge."""
-        je = SahteJE({"doctype": "Journal Entry", "name": ad}, ad=ad, docstatus=docstatus)
+    def je_sahte_ekle(self, ad, docstatus=0, satirlar=None, custom=None):
+        """get_doc("Journal Entry", ad) ile dönen canlı sahte belge (accounts dahil).
+
+        satırlar=None → TASLAK_SATIRLARI (MIKRO_SATIRLARI'nın birebir aynası):
+        taslak içerik doğrulaması (Ö3a) varsayılan olarak UYUŞUR.
+        """
+        satirlar = TASLAK_SATIRLARI if satirlar is None else satirlar
+        accounts = [{"account": HESAP_ADLARI[kod], "debit": borc, "credit": alacak}
+                    for kod, borc, alacak in satirlar]
+        je = SahteJE({"doctype": "Journal Entry", "name": ad, "accounts": accounts},
+                     ad=ad, docstatus=docstatus)
         self.frappe.tablolar.setdefault("Journal Entry", []).append(
             types.SimpleNamespace(name=ad, docstatus=docstatus,
                                   posting_date="2026-10-31",
                                   company="Furisan Gıda Sanayi",
-                                  custom_mikro_yevmiye_no=None))
+                                  custom_mikro_yevmiye_no=custom))
         self.frappe._sahte_belgeler = getattr(self.frappe, "_sahte_belgeler", {})
         self.frappe._sahte_belgeler[ad] = je
         return je
@@ -328,6 +386,41 @@ class TestGateState(Temel):
                                     mikro_fis_no=41)
         self.assertEqual(gate["durum"], "TRANSFERRED")
         self.assertEqual(gate["mikro_fis_no"], "41")
+
+    # -- Ö1: pinli çağrıda 720 neti FIŞ bazlı --------------------------------
+    def test_pinli_cagri_720_net_fis_bazli(self):
+        """Ö1: iki 720 fişli dönemde pin verilince net YALNIZ pinli fişten gelir."""
+        self.mikro_satirlari = [
+            _mikro_satiri(37, 1, "720.01.0001", "100000.00"),
+            _mikro_satiri(39, 1, "720.01.0001", "2556842.54"),
+        ]
+        self.je_ekle("ACC-JV-2026-00019", docstatus=0,
+                     satirlar=[("720.01.0001", 2556842.54, 0.0)])
+        gate = je_kapisi.gate_state("Furisan Gıda Sanayi", "2026-10-01", "2026-10-31",
+                                    mikro_fis_no=39)
+        self.assertEqual(gate["mikro_720_net"], "2556842.54")   # dönem geneli DEĞİL
+        self.assertEqual(gate["mikro_fisler"], ["39"])
+        self.assertEqual(gate["durum"], "DRAFT_ONLY")
+        self.assertEqual(gate["aday_je"], "ACC-JV-2026-00019")
+
+    def test_pinsiz_cagri_net_donem_geneli(self):
+        self.mikro_satirlari = [
+            _mikro_satiri(37, 1, "720.01.0001", "100000.00"),
+            _mikro_satiri(39, 1, "720.01.0001", "2556842.54"),
+        ]
+        gate = je_kapisi.gate_state("Furisan Gıda Sanayi", "2026-10-01", "2026-10-31")
+        self.assertEqual(gate["mikro_720_net"], "2656842.54")
+        self.assertEqual(gate["mikro_fisler"], ["37", "39"])
+
+    # -- Ö4: yevmiye no her yıl sıfırlanır -----------------------------------
+    def test_kural1_baska_yildaki_ayni_no_aday_olmaz(self):
+        """Ö4: başka yılın aynı no'lu JE'si aday OLAMAZ (yanlış DRAFT_ONLY/TRANSFERRED yok)."""
+        self.frappe.alan_var = True
+        self.je_ekle("ACC-JV-2025-00007", docstatus=1, posting_date="2025-10-31",
+                     custom="39", satirlar=[("720.01.0001", 2556842.54, 0.0)])
+        gate = je_kapisi.gate_state("Furisan Gıda Sanayi", "2026-10-01", "2026-10-31")
+        self.assertEqual(gate["durum"], "MISSING")
+        self.assertIsNone(gate["aday_je"])
 
 
 class TestTransfer720(Temel):
@@ -469,7 +562,8 @@ class TestTransfer720(Temel):
         self.frappe.md.mikro_yevmiye_no = 39
         self.frappe.var_je["eski"] = types.SimpleNamespace(
             name="ACC-JV-2026-00025", docstatus=1,
-            custom_mikro_yevmiye_no="39", user_remark="eski")
+            custom_mikro_yevmiye_no="39", user_remark="eski",
+            company="Furisan Gıda Sanayi", posting_date="2026-10-31")
         with self.assertRaises(Exception) as yakin:
             api.transfer_720("MDA-2026-0001")
         self.assertIn("mükerrer", str(yakin.exception))
@@ -479,7 +573,8 @@ class TestTransfer720(Temel):
         self.frappe.md.mikro_yevmiye_no = 39
         self.frappe.var_je["eski"] = types.SimpleNamespace(
             name="ACC-JV-2026-00025", docstatus=1, custom_mikro_yevmiye_no=None,
-            user_remark="Mikro FURLTD2026 yevmiye 39 - 2026-10-01..2026-10-31")
+            user_remark="Mikro FURLTD2026 yevmiye 39 - 2026-10-01..2026-10-31",
+            company="Furisan Gıda Sanayi", posting_date="2026-10-31")
         with self.assertRaises(Exception) as yakin:
             api.transfer_720("MDA-2026-0001")
         self.assertIn("mükerrer", str(yakin.exception))
@@ -493,6 +588,101 @@ class TestTransfer720(Temel):
             api.transfer_720("MDA-2026-0001")
         self.assertIn("dengesiz", str(yakin.exception))
         self.assertEqual(self.frappe.kayit["kurulan"], [])
+
+    # -- Ö2: dönem kilidi (mock; gerçek eşzamanlı test Faz 8 - kopya site) ----
+    def test_donem_kilidi_dogru_parametrelerle_alinir(self):
+        self.frappe.md.mikro_yevmiye_no = 39
+        self._gl_sahte("ACC-JV-2026-00020", 4)
+        api.transfer_720("MDA-2026-0001")
+        self.assertIn((KILIT_SORGUSU, KILIT_DEGERI), self.frappe.kayit["sql"])
+
+    def test_donem_kilidi_db_hatasi_anlamli_throw(self):
+        def bozuk_sql(sorgu, deger=None):
+            raise SahteDBHatasi(1205, "NOWAIT: lock could not be acquired")
+        self.frappe.db.sql = bozuk_sql
+        with self.assertRaises(Exception) as yakin:
+            api.transfer_720("MDA-2026-0001")
+        self.assertIn("Aynı dönem için başka bir işlem sürüyor", str(yakin.exception))
+        self.assertEqual(self.frappe.kayit["kurulan"], [], "kilit yoksa yazma YOK")
+        self.assertEqual(self.frappe.kayit["set_value"], [])
+
+    # -- K1: MISSING + 770'li fiş = fail-closed ------------------------------
+    def test_missing_770_li_fiste_fail_closed(self):
+        self.frappe.md.mikro_yevmiye_no = 39
+        self.mikro_satirlari = [dict(s) for s in FIS_770]
+        with self.assertRaises(Exception) as yakin:
+            api.transfer_720("MDA-2026-0001")
+        mesaj = str(yakin.exception)
+        self.assertIn("MISSING yolu kapalı", mesaj)
+        self.assertIn("§7 #15", mesaj)
+        self.assertIn("4 satır", mesaj)        # 770 satır sayısı mesajda
+        self.assertIn("1485311.76", mesaj)     # 770 tutarı mesajda
+        self.assertEqual(self.frappe.kayit["kurulan"], [], "sessiz yamuk JE YOK")
+        self.assertEqual(self.frappe.kayit["set_value"], [])
+
+    # -- Ö3: DRAFT_ONLY'de taslak içerik doğrulaması -------------------------
+    def test_draft_only_satir_uyusmazsa_throw_fark_listesi(self):
+        self._gate_icin_taslak()
+        bozuk = list(TASLAK_SATIRLARI)
+        bozuk[2] = ("335.01.0001", 0.0, 2500000.01)      # kuruş farkı
+        taslak = self.je_sahte_ekle("ACC-JV-2026-00019", docstatus=0, satirlar=bozuk)
+        with self.assertRaises(Exception) as yakin:
+            api.transfer_720("MDA-2026-0001")
+        mesaj = str(yakin.exception)
+        self.assertIn("uyuşmuyor", mesaj)
+        self.assertIn("fark listesi", mesaj)
+        self.assertIn("335.01.0001", mesaj)
+        self.assertFalse(taslak.onaylandi, "uyuşmayan taslak ONAYLANMAZ")
+        self.assertEqual(self.frappe.kayit["set_value"], [])
+
+    def test_draft_only_770_onaysiz_submit_yok(self):
+        self.mikro_satirlari = [dict(s) for s in FIS_770]
+        self.je_ekle("ACC-JV-2026-00019", docstatus=0,
+                     satirlar=[("720.01.0001", 100.0, 0.0)])
+        taslak = self.je_sahte_ekle("ACC-JV-2026-00019", docstatus=0, satirlar=TASLAK_770)
+        with self.assertRaises(Exception) as yakin:
+            api.transfer_720("MDA-2026-0001")
+        mesaj = str(yakin.exception)
+        self.assertIn("#16", mesaj)            # gerekçe: açık karar #16
+        self.assertIn("4 satır", mesaj)        # tutar + satır sayısı bildirilir
+        self.assertIn("1485311.76", mesaj)
+        self.assertFalse(taslak.onaylandi, "onay_770 yoksa submit YOK")
+        self.assertEqual(self.frappe.kayit["set_value"], [])
+
+    def test_draft_only_770_onayli_submit_cagrilir(self):
+        self.mikro_satirlari = [dict(s) for s in FIS_770]
+        self.je_ekle("ACC-JV-2026-00019", docstatus=0,
+                     satirlar=[("720.01.0001", 100.0, 0.0)])
+        taslak = self.je_sahte_ekle("ACC-JV-2026-00019", docstatus=0, satirlar=TASLAK_770)
+        self._gl_sahte("ACC-JV-2026-00019", 6)
+        rapor = api.transfer_720("MDA-2026-0001", onay_770=True)
+        self.assertTrue(taslak.onaylandi, "onay_770=True ise submit çağrılır")
+        self.assertEqual(rapor["islem"], "taslak_sahiplenip_onaylandi")
+        self.assertEqual(rapor["etki_770"], ETKI_770)      # raporda 770 etkisi
+
+    # -- Ö4: mükerrer kontrolü company + dönem aralığı sınırlı ----------------
+    def test_mukerrer_baska_yildaki_ayni_no_engellemez(self):
+        self.frappe.alan_var = True
+        self.frappe.md.mikro_yevmiye_no = 39
+        self.frappe.var_je["eski"] = types.SimpleNamespace(
+            name="ACC-JV-2025-00007", docstatus=1,
+            custom_mikro_yevmiye_no="39", user_remark="eski",
+            company="Furisan Gıda Sanayi", posting_date="2025-10-31")
+        self._gl_sahte("ACC-JV-2026-00020", 4)
+        rapor = api.transfer_720("MDA-2026-0001")
+        self.assertEqual(rapor["islem"], "yeni_je_kuruldu_onaylandi")
+        self.assertEqual(len(self.frappe.kayit["kurulan"]), 1)
+
+    def test_mukerrer_baska_sirkette_engellemez(self):
+        self.frappe.md.mikro_yevmiye_no = 39
+        self.frappe.var_je["eski"] = types.SimpleNamespace(
+            name="ACC-JV-2026-00025", docstatus=1, custom_mikro_yevmiye_no=None,
+            user_remark="Mikro FURLTD2026 yevmiye 39 - 2026-10-01..2026-10-31",
+            company="Başka A.Ş.", posting_date="2026-10-31")
+        self._gl_sahte("ACC-JV-2026-00020", 4)
+        rapor = api.transfer_720("MDA-2026-0001")
+        self.assertEqual(rapor["islem"], "yeni_je_kuruldu_onaylandi")
+        self.assertEqual(len(self.frappe.kayit["kurulan"]), 1)
 
 
 class TestKapiVePreview(Temel):

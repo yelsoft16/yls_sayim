@@ -43,10 +43,17 @@ def _ozel_alan_var():
         return False
 
 
-def _mikro_720_net(from_date, to_date):
-    """(Decimal net, [yevmiye_no], [firma_kodlari]) — Mikro 720 hareketleri."""
+def _mikro_720_net(from_date, to_date, pin=None):
+    """(Decimal net, [yevmiye_no], [firma_kodlari]) — Mikro 720 hareketleri.
+
+    pin (fis_yevmiye_no) verilirse net YALNIZ o fişin 720 satırlarından
+    hesaplanır (ret bulgusu Ö1): aksi halde pinli taslak adayının neti
+    dönem geneliyle uyuşmaz → yanlış MISSING → çift JE riski.
+    """
     ham = mikro_okuma.read_ledger(from_date, to_date, accounts=("720",))
     satirlar = ham.get("satirlar") or []
+    if pin is not None:
+        satirlar = [s for s in satirlar if str(s["fis_yevmiye_no"]) == str(pin)]
     net = sum((s["net"] for s in satirlar), Decimal("0.00"))
     fisler = sorted({str(s["fis_yevmiye_no"]) for s in satirlar
                      if s.get("fis_yevmiye_no") is not None})
@@ -78,13 +85,19 @@ def _je_720_netleri(je_adlari):
     return sonuc
 
 
-def _aday_ile(company, fisler):
-    """Kural 1: custom_mikro_yevmiye_no eşleşmesi (varsa)."""
+def _aday_ile(company, fisler, from_date, to_date):
+    """Kural 1: custom_mikro_yevmiye_no eşleşmesi (varsa).
+
+    company + posting_date DÖNEM ARALIĞI ile sınırlı (ret bulgusu Ö4):
+    yevmiye no her yıl sıfırlandığı için başka yıl/dönemin aynı no'lu
+    JE'si aday olamaz (yanlış blokaj/yanlış sahiplenme yok).
+    """
     if not fisler:
         return None
     kayitlar = frappe.get_all(
         "Journal Entry",
         filters={"company": company, "docstatus": ["<", 2],
+                 "posting_date": ["between", [from_date, to_date]],
                  MIKRO_NO_ALANI: ["in", list(fisler)]},
         fields=["name", "docstatus"],
         order_by="posting_date asc, name asc",
@@ -127,15 +140,17 @@ def gate_state(company, from_date, to_date, mikro_fis_no=None):
             "mikro_fis_no", "mikro_fisler", "mikro_720_net", "firma_kodlari"}.
     Aday JE yoksa durum MISSING'tir; taslak aday DRAFT_ONLY; yalnız
     onaylı + GL'li aday TRANSFERRED.
+    mikro_fis_no (pin) verilirse 720 NETİ de pinli fişten hesaplanır (Ö1);
+    aday eşleşmeleri company + dönem aralığıyla sınırlıdır (Ö4).
     """
     from_date, to_date = str(from_date)[:10], str(to_date)[:10]
-    net, fisler, firmalar = _mikro_720_net(from_date, to_date)
+    net, fisler, firmalar = _mikro_720_net(from_date, to_date, mikro_fis_no)
     if mikro_fis_no is not None:
         fisler = [str(mikro_fis_no)]
 
     aday, eslesme = None, None
     if _ozel_alan_var():
-        aday = _aday_ile(company, fisler)
+        aday = _aday_ile(company, fisler, from_date, to_date)
         if aday is not None:
             eslesme = "custom_mikro_yevmiye_no"
     if aday is None and fisler:

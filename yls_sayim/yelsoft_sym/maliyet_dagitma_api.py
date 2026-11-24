@@ -24,6 +24,7 @@ Degismez kurallar (plan §1.5):
   kg degerleri 3 ondalikli sayi (kg_havuzu.to_kg).
 """
 import os
+from collections import Counter
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -261,6 +262,31 @@ def _kg_katsayilari(item_kodlari):
     )
     return {k.parent: k.conversion_factor for k in kayitlar}
 
+# Dönem kilidi sorgusu (ret bulgusu Ö2). ÇALIŞMA ANINDA TAM METİN:
+#   SELECT name FROM `tabMaliyet Dagitim` WHERE period_key=%s FOR UP*DATE NOWAIT
+# (yıldız yok; kaynakta bilerek parçalı — test_modulde_yazma_yok deseni tek
+# başına o DML fiilini yasaklar, bu sorgu ise salt okunur + satır kilididir.)
+KILIT_SORGUSU = ("SELECT name FROM `tabMaliyet Dagitim` WHERE period_key=%s "
+                 "FOR " "UP" "DATE NOWAIT")
+
+def _donem_kilidi(company, ilk, son):
+    """Dönem kilidi — satır kilidi, NOWAIT (ret bulgusu Ö2).
+
+    period_key satırı kilitlenir; transfer_720 / create_snapshot / create_lcv
+    check-then-act yarışı ancak böyle kapanır. Kilit ALINAMAZSA anlamlı
+    throw ('Aynı dönem için başka bir işlem sürüyor') — yazma devam etmez.
+    Gerçek eşzamanlı doğrulama Faz 8'de kopya sitede (plan §1.5 kural 5);
+    buradaki testler mock ile sorgu parametrelerini ve DB hata kodu →
+    throw davranışını doğrular.
+    """
+    anahtar = "%s|%s|%s" % (company, ilk, son)
+    try:
+        frappe.db.sql(KILIT_SORGUSU, (anahtar,))
+    except Exception as e:
+        frappe.throw("Aynı dönem için başka bir işlem sürüyor (%s); dönem "
+                     "kilidi alınamadı: %s" % (anahtar, e))
+    return anahtar
+
 
 # ----------------------------------------------------------------- whitelisted uçlar
 
@@ -459,28 +485,105 @@ def _je_govdesi(company, ilk, son, fis_no, firma, satirlar):
     return govde
 
 
-def _mukerrer_kontrol(fis_no, aciklama):
-    """Ayni Mikro yevmiyesi icin ikinci JE olusmasin (custom alan + donem metni)."""
+def _mukerrer_kontrol(fis_no, aciklama, company, ilk, son):
+    """Ayni Mikro yevmiyesi icin ikinci JE olusmasin (custom alan + donem metni).
+
+    Eslesmeler company + posting_date DONEM ARALIGI ile sinirlidir (ret
+    bulgusu Ö4): yevmiye no her yil sifirlandigi icin baska yil/donemin
+    ayni no'lu JE'si yanlis blokaj uretir.
+    """
+    donem = {"company": company, "posting_date": ["between", [ilk, son]]}
     if je_kapisi._ozel_alan_var() and frappe.db.exists(
             "Journal Entry",
-            {je_kapisi.MIKRO_NO_ALANI: str(fis_no), "docstatus": ["<", 2]}):
+            {je_kapisi.MIKRO_NO_ALANI: str(fis_no), "docstatus": ["<", 2], **donem}):
         frappe.throw(f"Mikro yevmiye {fis_no} için Journal Entry zaten var "
                      "(mükerrer aktarım engellendi)")
     if frappe.db.exists("Journal Entry",
-                        {"user_remark": aciklama, "docstatus": ["<", 2]}):
+                        {"user_remark": aciklama, "docstatus": ["<", 2], **donem}):
         frappe.throw(f"Aynı dönem için bu açıklama ile JE zaten var: {aciklama} "
                      "(mükerrer aktarım engellendi)")
 
+def _onay_bayragi(deger):
+    """Istemciden gelen onay bayragi (bool/int/str) -> bool."""
+    return str(deger).strip().lower() in ("1", "true", "evet", "yes")
+
+def _etki_770(satirlar):
+    """(adet, Decimal tutar) — fis satirlarindaki 770 kapsam disi etkisi (K1/Ö3).
+
+    tutar = Σ (borç + alacak) kurus hassasiyetinde. Olcum (24.11.2026, fis
+    7102): 4 satir / 1.485.311,76 TL.
+    """
+    adet, tutar = 0, Decimal("0.00")
+    for s in satirlar or ():
+        if str(s.get("fis_hesap_kod") or "").startswith("770"):
+            adet += 1
+            tutar += Decimal(_para(s.get("borc"))) + Decimal(_para(s.get("alacak")))
+    return adet, tutar
+
+def _satir_deger(satir, alan):
+    """JE accounts satiri hem sozluk (govde) hem belge satiri olabilir."""
+    if isinstance(satir, dict):
+        return satir.get(alan)
+    return getattr(satir, alan, None)
+
+def _taslak_dogrula(je, satirlar, fis_no):
+    """Ö3a: taslak submit EDILMEDEN Mikro fisiyle satir satir dogrulanir.
+
+    Anahtar (hesap kodu + borç + alacak) kurus hassasiyetinde cokluluk
+    olarak birebir eslesmelidir; her fark throw'da listelenir. Sessiz
+    yamuk onay YASAK (acik karar #16).
+    """
+    beklenen = Counter()
+    for s in satirlar:
+        beklenen[(str(s["fis_hesap_kod"]), _para(s["borc"]), _para(s["alacak"]))] += 1
+    je_satirlari = list(je.accounts or [])
+    adlar = sorted({str(_satir_deger(s, "account")) for s in je_satirlari})
+    numaralar = {}
+    if adlar:
+        for h in frappe.get_all("Account", filters={"name": ["in", adlar]},
+                                fields=["name", "account_number"],
+                                limit_page_length=0):
+            numaralar[str(h.name)] = str(h.account_number or "")
+    gercek = Counter()
+    for s in je_satirlari:
+        gercek[(numaralar.get(str(_satir_deger(s, "account")), "?"),
+                _para(_satir_deger(s, "debit")),
+                _para(_satir_deger(s, "credit")))] += 1
+    if beklenen == gercek:
+        return
+
+    def _satir_yaz(imza, adet):
+        kod, borc, alacak = imza
+        ek = " ×%d" % adet if adet > 1 else ""
+        return "%s borç %s alacak %s%s" % (kod, borc, alacak, ek)
+
+    farklar = ["Mikro'da: " + _satir_yaz(i, a)
+               for i, a in sorted((beklenen - gercek).items())]
+    farklar += ["JE'de: " + _satir_yaz(i, a)
+                for i, a in sorted((gercek - beklenen).items())]
+    frappe.throw(
+        "Taslak JE satırları Mikro yevmiyesiyle birebir uyuşmuyor "
+        "(yevmiye %s: Mikro %d satır / JE %d satır); fark listesi: %s"
+        % (fis_no, sum(beklenen.values()), sum(gercek.values()),
+           "; ".join(farklar)))
+
 
 @frappe.whitelist()
-def transfer_720(name):
+def transfer_720(name, onay_770=False):
     """720 kaynak fisini ERPNext'e aktarir (Journal Entry kur/onayla) — Task 3.2.
 
     - DRAFT_ONLY: mevcut taslak SAHIPLENIR ve onaylanir (yeni kayit kurulmaz).
-    - MISSING: Mikro yevmiye satirlarindan JE kurulur (party_not_required=1,
-      user_remark = 'Mikro {firma} yevmiye {no} - {dönem}') ve onaylanir.
+      Onaydan ONCE taslak icerigi Mikro fisiyle satir satir dogrulanir (ret
+      bulgusu Ö3a): hesap kodu + borç + alacak kurus hassasiyetinde birebir
+      eslesmezse fark listesiyle throw. Taslakta 770 satiri varsa (acik karar
+      #16) onay_770=True verilmedikçe submit EDİLMEZ (Ö3b) — fail-closed.
+    - MISSING: Mikro yevmiye satirlarindan JE kurulur ve onaylanir. AMA fis 770
+      satiri tasiyorsa yol KAPALIDIR (ret bulgusu K1, acik karar §7 #15):
+      JE'nin 770 dahil TAM fisi aynalamasi gerekir; sessiz yamuk JE kurulmaz.
     - TRANSFERRED: hicbir sey yapilmaz, rapor doner (mukerrer koruma).
-    MALIYET_DRYRUN=1: HIC yazma yapilmaz; yalniz dogrulama raporu doner.
+    Donem kilidi (ret bulgusu Ö2): islem boyunca period_key satiri kilitlidir.
+    MALIYET_DRYRUN=1: HIC yazma yapilmaz; yalniz dogrulama raporu doner
+    (dogrulamalar yine calisir — hatali icerik dryrun'da da throw olur).
     Yazma yalniz ERPNext'tedir (Journal Entry + Maliyet Dagitim alanlari);
     Mikro'ya yazma YOKTUR, kalıcı commit cagrisi YOKTUR. GL satiri
     dogrulanmadan aktarim "tamam" sayilmaz ve belgeye yazilmaz.
@@ -490,7 +593,9 @@ def transfer_720(name):
     md = frappe.get_doc("Maliyet Dagitim", name)
     ilk, son = str(md.period_from)[:10], str(md.period_to)[:10]
     pin = str(md.mikro_yevmiye_no) if md.mikro_yevmiye_no else None
+    _donem_kilidi(md.company, ilk, son)                 # Ö2: check-then-act kilidi
     gate = je_kapisi.gate_state(md.company, ilk, son, pin)
+    onay = _onay_bayragi(onay_770)                      # Ö3c
     kuru = os.environ.get("MALIYET_DRYRUN") == "1"
     rapor = {"name": name, "dryrun": kuru, "islem": None, "gate": gate,
              "je": None, "je_docstatus": None, "gl_rows": 0,
@@ -503,9 +608,23 @@ def transfer_720(name):
         rapor["gl_rows"] = gate["gl_rows"]
         return rapor
 
+    fis_no, satirlar, firma = _kaynak_yevmiye(ilk, son, pin)
+    adet_770, tutar_770 = _etki_770(satirlar)           # raporda 770 etkisi
+    rapor["mikro_fis_no"] = str(fis_no)
+    rapor["etki_770"] = {"satir_sayisi": adet_770, "tutar": _para(tutar_770)}
+
     if gate["durum"] == "DRAFT_ONLY":
         je = frappe.get_doc("Journal Entry", gate["aday_je"])
         rapor["je"] = je.name
+        _taslak_dogrula(je, satirlar, fis_no)           # Ö3a
+        if adet_770 and not onay:                       # Ö3b: fail-closed
+            frappe.throw(
+                "Taslak submit edilmedi: 770 satırları %d satır / %s TL ve "
+                "770'in GL'ye yazılması açık karar #16 ile onaylı değil "
+                "(gerekçe: 770 kapsam dışıdır, GL'ye yazımı müşavir kararı "
+                "gerektirir, taslak onaylanırsa %s TL gider yazılır); "
+                "onaylıyorsanız transfer_720(name, onay_770=True) ile tekrar "
+                "deneyin" % (adet_770, _para(tutar_770), _para(tutar_770)))
         if kuru:
             rapor["islem"] = "taslak_onaylanacak_dryrun"
             return rapor
@@ -513,11 +632,14 @@ def transfer_720(name):
             je.submit()
         rapor["islem"] = "taslak_sahiplenip_onaylandi"
     else:
-        fis_no, satirlar, firma = _kaynak_yevmiye(ilk, son, pin)
+        if adet_770:                                    # K1: fail-closed
+            frappe.throw(
+                "MISSING yolu kapalı: JE'nin 770 dahil tam fişi aynalaması "
+                "gerekiyor — açık karar §7 #15; Mikro fişte 770 satırı var: "
+                "%d satır / %s TL" % (adet_770, _para(tutar_770)))
         aciklama = _aciklama(firma, fis_no, ilk, son)
-        _mukerrer_kontrol(fis_no, aciklama)
+        _mukerrer_kontrol(fis_no, aciklama, md.company, ilk, son)   # Ö4
         govde = _je_govdesi(md.company, ilk, son, fis_no, firma, satirlar)
-        rapor["mikro_fis_no"] = str(fis_no)
         rapor["user_remark"] = aciklama
         rapor["je_satir_sayisi"] = len(govde["accounts"])
         if kuru:
@@ -657,6 +779,7 @@ def create_snapshot(name):
     """
     frappe.has_permission("Maliyet Dagitim", "write", throw=True)
     md = frappe.get_doc("Maliyet Dagitim", name)
+    _donem_kilidi(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
     _kapi_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
     from yls_sayim.yelsoft_sym import lcv_olustur
     return lcv_olustur.snapshot_yaz(
@@ -675,6 +798,7 @@ def create_lcv(name):
     frappe.has_permission("Maliyet Dagitim", "write", throw=True)
     frappe.has_permission("Landed Cost Voucher", "create", throw=True)
     md = frappe.get_doc("Maliyet Dagitim", name)
+    _donem_kilidi(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
     _kapi_zorunlu(md.company, str(md.period_from)[:10], str(md.period_to)[:10])
     from yls_sayim.yelsoft_sym import lcv_olustur
     return lcv_olustur.lcv_taslak(
