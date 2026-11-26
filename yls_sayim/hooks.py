@@ -26,7 +26,12 @@ app_license = "mit"
 
 # include js, css files in header of desk.html
 app_include_css = "/assets/yls_sayim/css/sayim.css"
-app_include_js = "/assets/yls_sayim/js/yls_sayim.js"
+app_include_js = [
+	# Sidebar daraltma tercihi tarayıcıda tutulduğu için (localStorage) sunucudan ayarlanamıyor;
+	# bu dosya her tarayıcıda bir kez açık/isimli görünüme döndürür. Önce yüklenmeli.
+	"/assets/yls_sayim/js/sidebar_defaults.js",
+	"/assets/yls_sayim/js/yls_sayim.js",
+]
 
 # include js, css files in header of web template
 # web_include_css = "/assets/yls_sayim/css/yls_sayim.css"
@@ -43,7 +48,9 @@ app_include_js = "/assets/yls_sayim/js/yls_sayim.js"
 # page_js = {"page" : "public/js/file.js"}
 
 # include js in doctype views
-# doctype_js = {"doctype" : "public/js/doctype.js"}
+# Asset Maintenance Log: `task` alanı alt tabloya bağlı; ok varsayılan olarak alt tablo
+# formunu açmaya çalışıp "yetki verilmemiş" hatası veriyor → bağlı Bakım Planı'na yönlendirilir.
+doctype_js = {"Asset Maintenance Log": "public/js/asset_maintenance_log.js"}
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
