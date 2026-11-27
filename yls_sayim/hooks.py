@@ -160,6 +160,12 @@ doc_events = {
 	"Landed Cost Voucher": {
 		"validate": "yls_sayim.yelsoft_sym.lcv_kancasi.mukerrer_lcv_dogrula",
 	},
+	# Elle fatura numarası: siradaki_fatura_no alanına yazılan numara
+	# seri sayacına uygulanır (yls_sayim/fatura_seri.py).
+	"Sales Invoice": {
+		"before_naming": "yls_sayim.fatura_seri.elle_sira_before_naming",
+		"after_insert": "yls_sayim.fatura_seri.elle_sira_after_insert",
+	},
 }
 
 # Scheduled Tasks
