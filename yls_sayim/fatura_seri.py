@@ -61,7 +61,9 @@ def siradaki(yil=None):
 	key = _sira_belirle(yil)
 	row = frappe.db.sql("SELECT current FROM tabSeries WHERE name=%s", key)
 	son = row[0][0] if row else 0
-	return {"seri": key, "son_kullanilan": son, "siradaki": "LEM%s%09d" % (key[3:], son + 1)}
+	# "kisa" = alana yazılacak sıra numarası (yalnız son rakamlar): 1063
+	return {"seri": key, "son_kullanilan": son,
+	        "siradaki": "LEM%s%09d" % (key[3:], son + 1), "kisa": "%d" % (son + 1)}
 
 
 # --- Elle fatura numarası ---------------------------------------------------
@@ -89,12 +91,16 @@ def _seri_yaz(anahtar, deger):
 
 
 def _sayi_coz(deger):
-	"""1070 · 000001070 · LEM2026000001070 -> 1070"""
+	"""1070 · 000001070 · LEM2026000001070 -> 1070
+
+	Alan artık yalnız son rakamları bekler (1070); uzun yazım geriye dönük
+	uyumluluk için kabul edilir.
+	"""
 	temiz = re.sub(r"\s+", "", str(deger or "")).upper()
 	if temiz.startswith("LEM"):
 		temiz = temiz[3:]
 	if not temiz.isdigit():
-		frappe.throw("Fatura numarası rakamlardan oluşmalı: 1070 ya da LEM2026000001070 gibi.")
+		frappe.throw("Fatura numarası rakamlardan oluşmalı (ör. 1070).")
 	if len(temiz) == 13:
 		temiz = temiz[4:]
 	sayi = int(temiz)
