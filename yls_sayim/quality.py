@@ -10,6 +10,7 @@
 # ürün adı/kodu ve parti ile aramayı destekler.
 
 import frappe
+import json
 from frappe.utils import cint
 
 MAX_ITEMS = 5
@@ -32,6 +33,24 @@ def _uniq(values):
 		if value and value not in result:
 			result.append(value)
 	return result
+
+
+def _filt(deger):
+	"""Link/arama katmanindan gelen filters'i (str/dict/list) esit sartlar sozlugu yapar.
+
+	frappe.call, ic ice argumanlari sunucuya JSON string olarak gonderir
+	(request.js: JSON.stringify); bu yuzden dogrudan .get() calismaz.
+	"""
+	if not deger:
+		return {}
+	if isinstance(deger, str):
+		try:
+			deger = json.loads(deger)
+		except ValueError:
+			return {}
+	if isinstance(deger, list):
+		return {row[1]: row[3] for row in deger if len(row) >= 4}
+	return deger
 
 
 def _describe(finished, others):
@@ -288,9 +307,7 @@ def qi_batch_search(doctype, txt, searchfield, start, page_len, filters):
 	Aciklamada uretim tarihi ve kalan miktar (stok birimiyle) gosterilir; urun
 	secili degilse son partiler urun koduyla birlikte dondurulur.
 	"""
-	filters = filters or {}
-	if isinstance(filters, list):
-		filters = {row[1]: row[3] for row in filters if len(row) >= 4}
+	filters = _filt(filters)
 	item = (filters.get("item") or "").strip()
 
 	# Standart link aramasi gibi okuma yetkisi kontrol edilir.
@@ -513,9 +530,7 @@ def qi_se_item_search(doctype, txt, searchfield, start, page_len, filters):
 	fisinde gecen kodlar listelenir; baska urunler cikmaz (HM SU ve fisin
 	cikisi ayrica dahil edilmez).
 	"""
-	filters = filters or {}
-	if isinstance(filters, list):
-		filters = {row[1]: row[3] for row in filters if len(row) >= 4}
+	filters = _filt(filters)
 	stock_entry = (filters.get("stock_entry") or "").strip()
 	if not stock_entry or not frappe.db.exists("Stock Entry", stock_entry):
 		return []
