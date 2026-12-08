@@ -562,11 +562,12 @@ def qi_se_item_search(doctype, txt, searchfield, start, page_len, filters):
 
 @frappe.whitelist()
 def qi_rece_hammeddeleri(item_code, stock_entry=None):
-	"""Urunun reçetesi (aktif BOM) girdileri — proses kontrol hammadde seçimi.
+	"""Urunun reçete ağacının düzleştirilmiş girdileri — proses hammadde seçimi.
 
-	Önce item_code'un aktif BOM'u (önce varsayılan, sonra en güncel onaylı)
-	okunur; BOM yoksa ve stock_entry verildiyse fişin tüketim satırları
-	qi_se_item_search ile listelenir. Dönüş: [{"item_code", "item_name"}]
+	Önce item_code'un aktif BOM'u (önce varsayılan, sonra en güncel) okunur.
+	Yarı mamül satırlarının kendi reçetelerindeki girdileri de dizilir
+	(seviye: 1=ana reçete, 2+=alt reçete); BOM yoksa ve stock_entry verildiyse
+	fişin tüketim satırları listelenir. Dönüş: [{"item_code", "item_name", "seviye"}]
 	"""
 	item_code = (item_code or "").strip()
 	if not item_code or not frappe.db.exists("Item", item_code):
@@ -590,13 +591,34 @@ def qi_rece_hammeddeleri(item_code, stock_entry=None):
 			limit=1,
 		)
 	if bom:
-		rows = frappe.get_all(
-			"BOM Item",
-			filters={"parent": bom[0].name, "parenttype": "BOM"},
-			fields=["item_code", "item_name"],
-			order_by="idx",
-			limit=0,
-		)
+		rows = []
+		ziyaret = set()
+
+		def _ac(bom_name, seviye):
+			# Reçeteyi düzleştir: yarı mamül satırlarının kendi reçetelerindeki
+			# girdileri de listeye girer (→ ile işaretlenir); döngü/derinlik korumalı.
+			if not bom_name or bom_name in ziyaret or seviye > 5:
+				return
+			ziyaret.add(bom_name)
+			for r in frappe.get_all(
+				"BOM Item",
+				filters={"parent": bom_name, "parenttype": "BOM"},
+				fields=["item_code", "item_name"],
+				order_by="idx",
+				limit=0,
+			):
+				rows.append({"item_code": r.item_code, "item_name": r.item_name, "seviye": seviye})
+				alt = frappe.get_all(
+					"BOM",
+					filters={"item": r.item_code, "is_active": 1},
+					fields=["name"],
+					order_by="is_default desc, modified desc",
+					limit=1,
+				)
+				if alt and r.item_code != item_code:
+					_ac(alt[0].name, seviye + 1)
+
+		_ac(bom[0].name, 1)
 	else:
 		rows = []
 		if stock_entry:
@@ -606,11 +628,15 @@ def qi_rece_hammeddeleri(item_code, stock_entry=None):
 	seen = set()
 	result = []
 	for r in rows:
-		code = (r.item_code or "").strip()
+		code = (r.get("item_code") or "").strip()
 		if not code or code in seen or code == "HM SU":
 			continue
 		seen.add(code)
 		result.append(
-			{"item_code": code, "item_name": ((r.item_name or "").strip() or code)}
+			{
+				"item_code": code,
+				"item_name": ((r.get("item_name") or "").strip() or code),
+				"seviye": int(r.get("seviye") or 1),
+			}
 		)
 	return result
