@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Furisan · Ticari Pozisyon</title>
+<link rel="stylesheet" href="/assets/yls_sayim/css/ticari.css?v={{ asset_v }}">
+</head>
+<body>
+
+<header class="top">
+  <div class="bar1">
+    <div class="logo"><span class="mark">FURİSAN</span><div class="ttl">Sipariş, Sevkiyat ve Stok Pozisyonu<small id="hdrSub">Gıda San. ve Tic. Ltd. Şti.</small></div></div>
+    <span class="sp"></span>
+    <span id="dsBadge" class="badge real">GERÇEK VERİ</span>
+    <label class="f noprint" style="flex-direction:row;align-items:center;gap:6px"><span class="mut" style="font-size:12px">Miktar birimi</span><select id="unitSel"><option value="kg">kg</option><option value="erp">Adet / ERP birimi</option></select></label>
+    <span id="loadmsg" class="mut noprint" style="font-size:12px;display:none">Canlı veri yükleniyor…</span><button class="btn noprint" id="btnReload" title="ERPNext'ten canlı veriyi yenile">⟳ Yenile</button>
+    <button class="btn noprint" id="btnExport" title="Mevcut veri setini JSON olarak indir">⤓ Veri</button>
+    <button class="btn noprint" id="btnPrint" title="Yazdır / PDF">Yazdır</button>
+    <button class="btn noprint" id="btnFilt" style="display:none">Filtreler</button>
+    <button class="btn noprint" id="btnTheme" title="Açık / koyu tema">Tema</button>
+    
+  </div>
+  <nav class="tabs" id="tabs"></nav>
+  <div class="filters" id="filters">
+    <div class="f wide"><label for="fMus">Müşteri</label><select id="fMus"></select></div>
+    <div class="f"><label for="fMusGrp">Müşteri grubu</label><select id="fMusGrp"></select></div>
+    <div class="f"><label for="fUrunGrp">Ürün grubu</label><select id="fUrunGrp"></select></div>
+    <div class="f wide"><label for="fUrun">Ürün</label><select id="fUrun"></select></div>
+    <div class="f"><label for="fTip">Satış tipi</label><select id="fTip"><option>Tümü</option><option>Bağlantılı</option><option>Spot</option></select></div>
+    <div class="f"><label for="fBag">Bağlantı no</label><select id="fBag"></select></div>
+    <div class="f"><label for="fBas">Dönem başı</label><input type="date" id="fBas"></div>
+    <div class="f"><label for="fBit">Dönem sonu (pozisyon tarihi)</label><input type="date" id="fBit"></div>
+    <div class="f" style="display:none"><label for="fTes">Teslim dönemi</label><select id="fTes"></select></div>
+    <div class="f"><label for="fStok">Stok durumu</label><select id="fStok"><option value="">Tümü</option><option value="serbest">Siparişe bağlı olmayan stoğu olan</option><option value="tahsis">Siparişe ayrılmış stoğu olan</option><option value="bloke">Bloke stoğu olan</option><option value="acik">Stok eksiği olan</option><option value="yasli">90+ gün stoğu olan</option></select></div>
+    <div class="f" style="display:none"><label for="fSor">Satış sorumlusu</label><select id="fSor"></select></div>
+    <button class="btn" id="btnReset">Filtreleri sıfırla</button>
+  </div>
+</header>
+<main>
+  <div class="warnbar" id="warnbar"></div>
+  <section class="view" id="v-ozet"></section>
+  <section class="view" id="v-urun"></section>
+  <section class="view" id="v-mus"></section>
+  <section class="view" id="v-bag"></section>
+  <section class="view" id="v-sevk"></section>
+  <section class="view" id="v-deg"></section>
+  <section class="view" id="v-kontrol"></section>
+</main>
+<dialog id="dlg"><div class="dh"><b id="dlgT"></b><span class="sp"></span><button class="btn" id="dlgX">Kapat</button></div><div class="db" id="dlgB"></div></dialog>
+<div class="toast" id="toast"></div>
+
+<script src="/assets/yls_sayim/js/vendor/chart.umd.min.js?v={{ asset_v }}"></script>
+<script src="/assets/yls_sayim/js/vendor/xlsx.full.min.js?v={{ asset_v }}"></script>
+<script>window.TICARI = { api: "/api/method/yls_sayim.ticari.get_data", user: "{{ user | e }}" };</script>
+<script src="/assets/yls_sayim/js/ticari-engine.js?v={{ asset_v }}"></script>
+<script src="/assets/yls_sayim/js/ticari-app.js?v={{ asset_v }}"></script>
+</body>
+</html>

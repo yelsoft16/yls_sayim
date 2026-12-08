@@ -31,6 +31,8 @@ app_include_js = [
 	# bu dosya her tarayıcıda bir kez açık/isimli görünüme döndürür. Önce yüklenmeli.
 	"/assets/yls_sayim/js/sidebar_defaults.js",
 	"/assets/yls_sayim/js/yls_sayim.js",
+	# Stok Defteri raporuna "Numune" filtresi (Item.custom_numune)
+	"/assets/yls_sayim/js/numune_stok_filtresi.js",
 ]
 
 # include js, css files in header of web template
@@ -166,6 +168,11 @@ doc_events = {
 		"before_naming": "yls_sayim.fatura_seri.elle_sira_before_naming",
 		"after_insert": "yls_sayim.fatura_seri.elle_sira_after_insert",
 	},
+	# Varlık silinirken iptal edilmiş varlık hareketlerini temizle
+	# (yls_sayim/asset_temizlik.py; on_trash bağlantı kontrolünden önce çalışır).
+	"Asset": {
+		"on_trash": "yls_sayim.asset_temizlik.varlik_hareketlerini_temizle",
+	},
 }
 
 # Scheduled Tasks
@@ -205,9 +212,17 @@ doc_events = {
 # Overriding Methods
 # ------------------------------
 #
-# override_whitelisted_methods = {
-# 	"frappe.desk.doctype.event.event.get_events": "yls_sayim.event.get_events"
-# }
+# İrsaliye/sipariş -> Satış Faturası eşlemesinde vergi kategorisi + KDV satırı:
+# bu sitede tax_category varsayılanı yok (Property Setter'lar kaldırıldı) ve
+# eşleme kaynaktaki BOŞ değeri kopyalıyor -> fatura ekrana KDV'siz geliyordu.
+# Sarmalayıcı dönen taslağa vergi kategorisini yazıp kalem vergilerini hesaplar
+# (yls_sayim/vergi_kategori.py).
+override_whitelisted_methods = {
+	"erpnext.stock.doctype.delivery_note.delivery_note.make_sales_invoice":
+		"yls_sayim.vergi_kategori.irsaliyeden_fatura",
+	"erpnext.selling.doctype.sales_order.sales_order.make_sales_invoice":
+		"yls_sayim.vergi_kategori.siparisten_fatura",
+}
 #
 # each overriding function accepts a `data` argument;
 # generated from the base implementation of the doctype dashboard,

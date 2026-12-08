@@ -1,0 +1,21 @@
+{
+ "doctype": "Page",
+ "page_name": "arge-dashboard",
+ "name": "arge-dashboard",
+ "module": "Yelsoft SYM",
+ "title": "Arge Dashboard",
+ "icon": "layout-dashboard",
+ "content": [
+  {
+   "label": "Arge Dashboard"
+  }
+ ],
+ "roles": [
+  {"role": "System Manager"},
+  {"role": "Ar-Ge Yöneticisi"},
+  {"role": "Ar-Ge"},
+  {"role": "Projects Manager"},
+  {"role": "Projects User"}
+ ],
+ "standard": "Yes"
+}
